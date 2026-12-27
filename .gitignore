@@ -17,6 +17,7 @@ frontend/.env
 #docs
 docs
 AGENTS.md
+opencode.jsonc
 
 # OS & Editor
 .DS_Store
