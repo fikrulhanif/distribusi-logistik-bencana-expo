@@ -40,6 +40,7 @@ def get_file(
     # Reject traversal / weird filenames before touching the filesystem.
     if (
         not filename
+        or filename.startswith(".")
         or filename != Path(filename).name
         or "/" in filename
         or "\\" in filename

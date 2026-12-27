@@ -1,8 +1,9 @@
 import re
-from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.schemas.common import UtcDatetime
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 Role = Literal["admin", "posko", "relawan"]
@@ -31,8 +32,8 @@ class UserOut(BaseModel):
     role: str
     posko_id: int | None
     is_active: bool
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
 
 
 class UserCreate(BaseModel):

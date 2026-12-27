@@ -17,16 +17,19 @@ bearer_scheme = HTTPBearer(auto_error=False)
 ACCESS_TOKEN_TYPE = "access"
 FILE_TOKEN_TYPE = "file_access"
 
-credentials_exception = HTTPException(
-    status_code=status.HTTP_401_UNAUTHORIZED,
-    detail="Token tidak valid atau sudah kedaluwarsa",
-    headers={"WWW-Authenticate": "Bearer"},
-)
+def credentials_exception() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Token tidak valid atau sudah kedaluwarsa",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
-file_token_exception = HTTPException(
-    status_code=status.HTTP_401_UNAUTHORIZED,
-    detail="Token file tidak valid atau sudah kedaluwarsa",
-)
+
+def file_token_exception() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Token file tidak valid atau sudah kedaluwarsa",
+    )
 
 
 def hash_password(password: str) -> str:
@@ -94,16 +97,16 @@ def decode_file_access_token(token: str, expected_filename: str) -> dict:
     try:
         payload = _decode_token(token, FILE_TOKEN_TYPE)
     except jwt.PyJWTError:
-        raise file_token_exception
+        raise file_token_exception()
     if payload.get("filename") != expected_filename:
-        raise file_token_exception
+        raise file_token_exception()
     return payload
 
 
 def build_file_url(filename: str, user_id: int | None = None) -> str:
     """Build a tokenized URL served by GET /api/v1/files/{filename}?token=..."""
     token = create_file_access_token(filename, user_id=user_id)
-    return f"{settings.API_V1_PREFIX}/files/{quote(filename)}?token={token}"
+    return f"{settings.API_V1_PREFIX}/files/{quote(filename, safe='')}?token={token}"
 
 
 def get_current_user(
@@ -111,17 +114,17 @@ def get_current_user(
     db: Session = Depends(get_db),
 ) -> User:
     if credentials is None or credentials.scheme.lower() != "bearer":
-        raise credentials_exception
+        raise credentials_exception()
 
     try:
         payload = _decode_token(credentials.credentials, ACCESS_TOKEN_TYPE)
         user_id = int(payload["sub"])
     except (jwt.PyJWTError, KeyError, TypeError, ValueError):
-        raise credentials_exception
+        raise credentials_exception()
 
     user = db.get(User, user_id)
     if user is None:
-        raise credentials_exception
+        raise credentials_exception()
     if not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -159,9 +162,11 @@ def ensure_posko_access(current_user: User, posko_id: int) -> None:
     )
 
 
-def ensure_relawan_owner(current_user: User, relawan_id: int) -> None:
-    """Admin can access all; role relawan only its own resources."""
-    if current_user.role == "admin":
+def ensure_relawan_owner(
+    current_user: User, relawan_id: int, *, allow_admin: bool = True
+) -> None:
+    """Admin can access all (if allowed); role relawan only its own resources."""
+    if allow_admin and current_user.role == "admin":
         return
     if current_user.role == "relawan" and current_user.id == relawan_id:
         return

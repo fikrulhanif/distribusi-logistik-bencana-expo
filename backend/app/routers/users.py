@@ -23,6 +23,16 @@ def _ensure_posko_exists(db: Session, posko_id: int) -> Posko:
     return posko
 
 
+def _ensure_posko_active(db: Session, posko_id: int) -> Posko:
+    posko = _ensure_posko_exists(db, posko_id)
+    if not posko.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Posko tidak aktif",
+        )
+    return posko
+
+
 @router.get("", response_model=list[UserOut])
 def list_users(
     db: Annotated[Session, Depends(get_db)],
@@ -38,7 +48,7 @@ def create_user(
     _: Annotated[User, Depends(require_admin)],
 ) -> User:
     if payload.posko_id is not None:
-        _ensure_posko_exists(db, payload.posko_id)
+        _ensure_posko_active(db, payload.posko_id)
 
     existing = db.scalar(select(User).where(User.email == payload.email))
     if existing is not None:
@@ -77,7 +87,7 @@ def update_user(
     user_id: int,
     payload: UserUpdate,
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(require_admin)],
+    current_admin: Annotated[User, Depends(require_admin)],
 ) -> User:
     user = db.get(User, user_id)
     if user is None:
@@ -92,6 +102,14 @@ def update_user(
         payload.posko_id if "posko_id" in fields_set else user.posko_id
     )
 
+    if user.id == current_admin.id and (
+        payload.is_active is False or new_role != "admin"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Admin tidak dapat menonaktifkan atau mengubah role akunnya sendiri",
+        )
+
     if new_role == "posko" and new_posko_id is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -102,8 +120,10 @@ def update_user(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="posko_id harus null untuk role selain posko",
         )
-    if new_posko_id is not None:
-        _ensure_posko_exists(db, new_posko_id)
+    if new_posko_id is not None and (
+        new_posko_id != user.posko_id or user.role != "posko"
+    ):
+        _ensure_posko_active(db, new_posko_id)
 
     if payload.email is not None and payload.email != user.email:
         existing = db.scalar(
