@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, func
+from sqlalchemy import DateTime, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -13,20 +13,26 @@ def utcnow() -> datetime:
 
 class CreatedAtMixin:
     created_at: Mapped[datetime] = mapped_column(
-        DateTime, nullable=False, default=utcnow, server_default=func.now()
+        DateTime,
+        nullable=False,
+        default=utcnow,
+        server_default=text("(UTC_TIMESTAMP())"),
     )
 
 
 class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(
-        DateTime, nullable=False, default=utcnow, server_default=func.now()
+        DateTime,
+        nullable=False,
+        default=utcnow,
+        server_default=text("(UTC_TIMESTAMP())"),
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime,
         nullable=False,
         default=utcnow,
         onupdate=utcnow,
-        server_default=func.now(),
+        server_default=text("(UTC_TIMESTAMP())"),
     )
 
 

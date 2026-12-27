@@ -56,7 +56,9 @@ class TransaksiMasuk(Base):
     admin_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("users.id"), nullable=False
     )
-    tgl_masuk: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    tgl_masuk: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utcnow
+    )
     foto_nota: Mapped[str | None] = mapped_column(String(255), nullable=True)
     catatan: Mapped[str | None] = mapped_column(Text, nullable=True)
 
@@ -184,6 +186,9 @@ class Pengiriman(Base):
         UniqueConstraint(
             "admin_id", "client_request_id", name="uq_pengiriman_admin_req"
         ),
+        CheckConstraint(
+            "pin_attempts >= 0", name="ck_pengiriman_pin_attempts_nonneg"
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -248,8 +253,8 @@ class DetailPengiriman(Base):
         UniqueConstraint("pengiriman_id", "barang_id", name="uq_detail_pengiriman"),
         CheckConstraint("qty_kirim > 0", name="ck_detail_pengiriman_qty_kirim_positif"),
         CheckConstraint(
-            "qty_diterima IS NULL OR qty_diterima >= 0",
-            name="ck_detail_pengiriman_qty_diterima_nonneg",
+            "qty_diterima IS NULL OR (qty_diterima >= 0 AND qty_diterima <= qty_kirim)",
+            name="ck_detail_pengiriman_qty_diterima_valid",
         ),
     )
 

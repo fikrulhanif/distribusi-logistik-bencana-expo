@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -23,8 +24,8 @@ class Settings(BaseSettings):
         "mysql+pymysql://root:@127.0.0.1:3306/db_logisiaga?charset=utf8mb4"
     )
 
-    # Auth / JWT
-    SECRET_KEY: str = "change-me-in-production"
+    # Auth / JWT (wajib diisi di .env)
+    SECRET_KEY: str
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_SECONDS: int = 86400
     FILE_TOKEN_EXPIRE_SECONDS: int = 600
@@ -40,6 +41,25 @@ class Settings(BaseSettings):
 
     # CORS
     CORS_ORIGINS: str = "*"
+
+    @field_validator("SECRET_KEY")
+    @classmethod
+    def validate_secret_key(cls, value: str) -> str:
+        value = value.strip()
+        placeholders = (
+            "change-me",
+            "changeme",
+            "ganti-dengan",
+            "secret-key",
+            "your-secret",
+            "placeholder",
+            "example",
+        )
+        if len(value) < 32:
+            raise ValueError("SECRET_KEY minimal 32 karakter")
+        if any(placeholder in value.lower() for placeholder in placeholders):
+            raise ValueError("SECRET_KEY tidak boleh memakai nilai placeholder")
+        return value
 
     @property
     def cors_origins_list(self) -> list[str]:

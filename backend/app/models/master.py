@@ -26,6 +26,12 @@ TIPE_DONATUR_ENUM = ("instansi", "komunitas", "individu")
 
 class User(TimestampMixin, Base):
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "(role = 'posko' AND posko_id IS NOT NULL) OR (role <> 'posko' AND posko_id IS NULL)",
+            name="ck_users_role_posko",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     nama: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -60,6 +66,13 @@ class BarangLogistik(TimestampMixin, Base):
         CheckConstraint("stok_gudang >= 0", name="ck_barang_stok_gudang_nonneg"),
         CheckConstraint(
             "stok_dalam_perjalanan >= 0", name="ck_barang_stok_transit_nonneg"
+        ),
+        CheckConstraint(
+            "isi_per_kemasan IS NULL OR isi_per_kemasan > 0",
+            name="ck_barang_isi_kemasan_positif",
+        ),
+        CheckConstraint(
+            "min_stok_alert >= 0", name="ck_barang_min_stok_alert_nonneg"
         ),
         CheckConstraint(
             "kebutuhan_per_orang IS NULL OR (kebutuhan_per_orang > 0 AND jenis_kebutuhan IS NOT NULL)",

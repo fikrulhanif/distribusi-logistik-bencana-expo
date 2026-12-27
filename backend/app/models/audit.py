@@ -1,11 +1,10 @@
-from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
-    DateTime,
+    CheckConstraint,
     Enum as SAEnum,
     ForeignKey,
     JSON,
@@ -16,7 +15,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import Base, CreatedAtMixin, utcnow
+from app.models.base import Base, CreatedAtMixin
 
 TIPE_MUTASI_ENUM = ("masuk", "keluar_kirim", "retur", "selisih", "penyesuaian")
 TIPE_INPUT_AI_ENUM = ("nota_foto", "pesan_teks")
@@ -24,6 +23,12 @@ TIPE_INPUT_AI_ENUM = ("nota_foto", "pesan_teks")
 
 class LogMutasiStok(CreatedAtMixin, Base):
     __tablename__ = "log_mutasi_stok"
+    __table_args__ = (
+        CheckConstraint(
+            "(tipe = 'penyesuaian' AND qty <> 0) OR (tipe <> 'penyesuaian' AND qty > 0)",
+            name="ck_log_mutasi_qty_valid",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     barang_id: Mapped[int] = mapped_column(
