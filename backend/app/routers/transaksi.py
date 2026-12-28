@@ -557,32 +557,51 @@ def _find_existing_permintaan(
     )
 
 
-def _build_permintaan_out(
-    db: Session, permintaan: PermintaanPosko
-) -> PermintaanPoskoOut:
+def _load_permintaan_items(
+    db: Session, permintaan_ids: list[int]
+) -> dict[int, list[DetailPermintaanOut]]:
+    grouped: dict[int, list[DetailPermintaanOut]] = {
+        permintaan_id: [] for permintaan_id in permintaan_ids
+    }
+    if not permintaan_ids:
+        return grouped
+
     detail_rows = db.execute(
         select(DetailPermintaanPosko, BarangLogistik)
         .join(
             BarangLogistik,
             BarangLogistik.id == DetailPermintaanPosko.barang_id,
         )
-        .where(DetailPermintaanPosko.permintaan_id == permintaan.id)
-        .order_by(DetailPermintaanPosko.barang_id.asc())
-    ).all()
-    items = [
-        DetailPermintaanOut(
-            id=detail.id,
-            barang_id=detail.barang_id,
-            nama_barang=barang.nama_barang,
-            satuan_dasar=barang.satuan_dasar,
-            qty_minta=float(detail.qty_minta),
+        .where(DetailPermintaanPosko.permintaan_id.in_(permintaan_ids))
+        .order_by(
+            DetailPermintaanPosko.permintaan_id.asc(),
+            DetailPermintaanPosko.barang_id.asc(),
         )
-        for detail, barang in detail_rows
-    ]
+    ).all()
+    for detail, barang in detail_rows:
+        grouped[detail.permintaan_id].append(
+            DetailPermintaanOut(
+                id=detail.id,
+                barang_id=detail.barang_id,
+                nama_barang=barang.nama_barang,
+                satuan_dasar=barang.satuan_dasar,
+                qty_minta=float(detail.qty_minta),
+            )
+        )
+    return grouped
+
+
+def _to_permintaan_out(
+    permintaan: PermintaanPosko,
+    *,
+    nama_posko: str,
+    items: list[DetailPermintaanOut],
+) -> PermintaanPoskoOut:
     return PermintaanPoskoOut(
         id=permintaan.id,
         client_request_id=permintaan.client_request_id,
         posko_id=permintaan.posko_id,
+        nama_posko=nama_posko,
         created_by=permintaan.created_by,
         catatan_lapangan=permintaan.catatan_lapangan,
         tag_urgensi=permintaan.tag_urgensi,
@@ -593,6 +612,46 @@ def _build_permintaan_out(
         tgl_minta=permintaan.tgl_minta,
         items=items,
     )
+
+
+def _build_permintaan_out(
+    db: Session, permintaan: PermintaanPosko
+) -> PermintaanPoskoOut:
+    nama_posko = db.scalar(
+        select(Posko.nama_posko).where(Posko.id == permintaan.posko_id)
+    )
+    if nama_posko is None:
+        nama_posko = ""
+    items_by_permintaan = _load_permintaan_items(db, [permintaan.id])
+    return _to_permintaan_out(
+        permintaan,
+        nama_posko=nama_posko,
+        items=items_by_permintaan[permintaan.id],
+    )
+
+
+def _build_permintaan_list_out(
+    db: Session, permintaan_list: list[PermintaanPosko]
+) -> list[PermintaanPoskoOut]:
+    if not permintaan_list:
+        return []
+
+    permintaan_ids = [permintaan.id for permintaan in permintaan_list]
+    posko_ids = {permintaan.posko_id for permintaan in permintaan_list}
+    posko_rows = db.execute(
+        select(Posko.id, Posko.nama_posko).where(Posko.id.in_(posko_ids))
+    ).all()
+    nama_posko_map = {posko_id: nama for posko_id, nama in posko_rows}
+    items_map = _load_permintaan_items(db, permintaan_ids)
+
+    return [
+        _to_permintaan_out(
+            permintaan,
+            nama_posko=nama_posko_map.get(permintaan.posko_id, ""),
+            items=items_map[permintaan.id],
+        )
+        for permintaan in permintaan_list
+    ]
 
 
 def _reuse_existing_permintaan(
@@ -638,7 +697,7 @@ def list_permintaan_posko(
         PermintaanPosko.tgl_minta.desc(), PermintaanPosko.id.desc()
     )
     rows = list(db.scalars(stmt).all())
-    return [_build_permintaan_out(db, permintaan) for permintaan in rows]
+    return _build_permintaan_list_out(db, rows)
 
 
 @router.get(

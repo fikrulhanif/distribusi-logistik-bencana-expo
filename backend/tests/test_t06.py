@@ -97,6 +97,7 @@ def test_create_permintaan_posko_by_posko_and_admin(client, db, base_data):
     assert res.status_code == 201, res.text
     body = res.json()
     assert body["posko_id"] == posko.id
+    assert body["nama_posko"] == "Posko Test"
     assert body["created_by"] == db.scalar(
         select(User.id).where(User.email == "posko1@test.id")
     )
@@ -419,7 +420,12 @@ def test_list_and_detail_permintaan_rbac_and_filters(client, db, base_data):
     # Admin sees all.
     res_admin = client.get(f"{API}/permintaan-posko", headers=admin_headers)
     assert res_admin.status_code == 200
-    assert {item["id"] for item in res_admin.json()} == {id1, id2}
+    admin_items = res_admin.json()
+    assert {item["id"] for item in admin_items} == {id1, id2}
+    assert {item["nama_posko"] for item in admin_items} == {
+        "Posko Test",
+        "Posko Kedua",
+    }
 
     # Posko only sees own.
     res_posko1 = client.get(f"{API}/permintaan-posko", headers=posko1_headers)

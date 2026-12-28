@@ -184,6 +184,7 @@ class PermintaanPoskoOut(BaseModel):
     id: int
     client_request_id: str
     posko_id: int
+    nama_posko: str
     created_by: int
     catatan_lapangan: str | None
     tag_urgensi: list[str] | None
