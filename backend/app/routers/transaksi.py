@@ -1,0 +1,378 @@
+from decimal import Decimal
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Response,
+    UploadFile,
+    status,
+)
+from pydantic import TypeAdapter, ValidationError
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.database import get_db
+from app.core.idempotency import canonical_json_hash
+from app.core.security import build_file_url, require_admin
+from app.models.master import Donatur, User
+from app.models.transaksi import DetailTransaksiMasuk, TransaksiMasuk
+from app.schemas.transaksi import (
+    DonasiItemIn,
+    DonasiItemOut,
+    DonasiMasukOut,
+    PenyesuaianStokIn,
+    PenyesuaianStokOut,
+)
+from app.services.file_service import (
+    UploadTooLargeError,
+    UploadValidationError,
+    ValidatedImage,
+    delete_upload,
+    read_upload_file,
+    save_validated_image,
+)
+from app.services.stock_service import (
+    InsufficientStockError,
+    StockError,
+    lock_barang_rows,
+    sesuaikan_stok,
+    tambah_stok_masuk,
+)
+
+router = APIRouter()
+
+_DONASI_ITEMS_ADAPTER = TypeAdapter(list[DonasiItemIn])
+
+
+def _parse_client_request_id(value: str) -> str:
+    try:
+        return str(UUID(value.strip()))
+    except (ValueError, AttributeError, TypeError):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="client_request_id harus UUID yang valid",
+        )
+
+
+def _parse_items(raw_items: str) -> list[DonasiItemIn]:
+    try:
+        items = _DONASI_ITEMS_ADAPTER.validate_json(raw_items)
+    except ValidationError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Format items tidak valid",
+        )
+    if not items:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="items minimal berisi 1 barang",
+        )
+    seen: set[int] = set()
+    for item in items:
+        if item.barang_id in seen:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"barang_id duplikat pada items: {item.barang_id}",
+            )
+        seen.add(item.barang_id)
+    return sorted(items, key=lambda item: item.barang_id)
+
+
+def _validate_foto_nota(foto_nota: UploadFile | None) -> ValidatedImage | None:
+    if foto_nota is None:
+        return None
+    try:
+        return read_upload_file(
+            foto_nota, max_size_mb=settings.MAX_UPLOAD_SIZE_MB
+        )
+    except UploadTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc))
+    except UploadValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        )
+
+
+def _build_donasi_request_hash(
+    *,
+    donatur_id: int,
+    catatan: str | None,
+    items: list[DonasiItemIn],
+    foto_sha256: str | None,
+) -> str:
+    canonical_items = [
+        {
+            "barang_id": item.barang_id,
+            "qty": format(item.qty.quantize(Decimal("0.01")), "f"),
+            "tgl_kedaluwarsa": (
+                item.tgl_kedaluwarsa.isoformat()
+                if item.tgl_kedaluwarsa is not None
+                else None
+            ),
+        }
+        for item in sorted(items, key=lambda item: item.barang_id)
+    ]
+    return canonical_json_hash(
+        {
+            "donatur_id": donatur_id,
+            "catatan": catatan,
+            "items": canonical_items,
+            "foto_sha256": foto_sha256,
+        }
+    )
+
+
+def _find_existing_donasi(
+    db: Session, admin_id: int, client_request_id: str
+) -> TransaksiMasuk | None:
+    return db.scalar(
+        select(TransaksiMasuk).where(
+            TransaksiMasuk.admin_id == admin_id,
+            TransaksiMasuk.client_request_id == client_request_id,
+        )
+    )
+
+
+def _build_donasi_out(
+    db: Session, trx: TransaksiMasuk, admin_id: int
+) -> DonasiMasukOut:
+    details = db.scalars(
+        select(DetailTransaksiMasuk)
+        .where(DetailTransaksiMasuk.transaksi_masuk_id == trx.id)
+        .order_by(DetailTransaksiMasuk.id.asc())
+    ).all()
+    foto_url = (
+        build_file_url(trx.foto_nota, user_id=admin_id)
+        if trx.foto_nota
+        else None
+    )
+    return DonasiMasukOut(
+        id=trx.id,
+        client_request_id=trx.client_request_id,
+        donatur_id=trx.donatur_id,
+        admin_id=trx.admin_id,
+        tgl_masuk=trx.tgl_masuk,
+        foto_nota=trx.foto_nota,
+        foto_nota_url=foto_url,
+        catatan=trx.catatan,
+        items=[DonasiItemOut.model_validate(detail) for detail in details],
+    )
+
+
+def _reuse_existing_donasi(
+    *,
+    db: Session,
+    existing: TransaksiMasuk,
+    request_hash: str,
+    response: Response,
+    admin_id: int,
+) -> DonasiMasukOut:
+    if existing.request_hash != request_hash:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="client_request_id sudah dipakai dengan payload berbeda",
+        )
+    response.status_code = status.HTTP_200_OK
+    return _build_donasi_out(db, existing, admin_id)
+
+
+@router.post(
+    "/donasi-masuk",
+    response_model=DonasiMasukOut,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Transaksi"],
+)
+def create_donasi_masuk(
+    response: Response,
+    client_request_id: Annotated[str, Form()],
+    donatur_id: Annotated[int, Form()],
+    items: Annotated[str, Form()],
+    db: Annotated[Session, Depends(get_db)],
+    current_admin: Annotated[User, Depends(require_admin)],
+    catatan: Annotated[str | None, Form()] = None,
+    foto_nota: Annotated[UploadFile | None, File()] = None,
+) -> DonasiMasukOut:
+    admin_id = current_admin.id
+    client_request_id_clean = _parse_client_request_id(client_request_id)
+    parsed_items = _parse_items(items)
+    validated_foto = _validate_foto_nota(foto_nota)
+
+    catatan_clean = catatan.strip() if catatan is not None else None
+    if catatan_clean == "":
+        catatan_clean = None
+
+    request_hash = _build_donasi_request_hash(
+        donatur_id=donatur_id,
+        catatan=catatan_clean,
+        items=parsed_items,
+        foto_sha256=validated_foto.sha256 if validated_foto else None,
+    )
+
+    existing = _find_existing_donasi(db, admin_id, client_request_id_clean)
+    if existing is not None:
+        return _reuse_existing_donasi(
+            db=db,
+            existing=existing,
+            request_hash=request_hash,
+            response=response,
+            admin_id=admin_id,
+        )
+
+    donatur = db.get(Donatur, donatur_id)
+    if donatur is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Donatur tidak ditemukan",
+        )
+    if not donatur.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Donatur tidak aktif",
+        )
+
+    barang_map = lock_barang_rows(db, [item.barang_id for item in parsed_items])
+    saved_filename: str | None = None
+    try:
+        for item in parsed_items:
+            barang = barang_map.get(item.barang_id)
+            if barang is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Barang {item.barang_id} tidak ditemukan",
+                )
+            if not barang.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Barang {item.barang_id} tidak aktif",
+                )
+
+        if validated_foto is not None:
+            saved_filename = save_validated_image(validated_foto)
+
+        trx = TransaksiMasuk(
+            client_request_id=client_request_id_clean,
+            request_hash=request_hash,
+            donatur_id=donatur_id,
+            admin_id=admin_id,
+            foto_nota=saved_filename,
+            catatan=catatan_clean,
+        )
+        db.add(trx)
+        db.flush()
+
+        for item in parsed_items:
+            db.add(
+                DetailTransaksiMasuk(
+                    transaksi_masuk_id=trx.id,
+                    barang_id=item.barang_id,
+                    qty=item.qty,
+                    tgl_kedaluwarsa=item.tgl_kedaluwarsa,
+                )
+            )
+            tambah_stok_masuk(
+                db,
+                barang_map[item.barang_id],
+                item.qty,
+                referensi_id=trx.id,
+                user_id=admin_id,
+            )
+
+        db.commit()
+        db.refresh(trx)
+        return _build_donasi_out(db, trx, admin_id)
+    except IntegrityError:
+        db.rollback()
+        delete_upload(saved_filename)
+        existing = _find_existing_donasi(db, admin_id, client_request_id_clean)
+        if existing is not None:
+            return _reuse_existing_donasi(
+                db=db,
+                existing=existing,
+                request_hash=request_hash,
+                response=response,
+                admin_id=admin_id,
+            )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Konflik data saat menyimpan donasi",
+        )
+    except HTTPException:
+        db.rollback()
+        delete_upload(saved_filename)
+        raise
+    except Exception:
+        db.rollback()
+        delete_upload(saved_filename)
+        raise
+
+
+@router.post(
+    "/stok/penyesuaian",
+    response_model=PenyesuaianStokOut,
+    tags=["Transaksi"],
+)
+def penyesuaian_stok(
+    payload: PenyesuaianStokIn,
+    db: Annotated[Session, Depends(get_db)],
+    current_admin: Annotated[User, Depends(require_admin)],
+) -> PenyesuaianStokOut:
+    admin_id = current_admin.id
+    barang_map = lock_barang_rows(db, [payload.barang_id])
+    try:
+        barang = barang_map.get(payload.barang_id)
+        if barang is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Barang tidak ditemukan",
+            )
+        if not barang.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Barang tidak aktif",
+            )
+
+        log = sesuaikan_stok(
+            db,
+            barang,
+            payload.delta_qty,
+            catatan=payload.catatan,
+            user_id=admin_id,
+        )
+        db.commit()
+        db.refresh(barang)
+        db.refresh(log)
+        return PenyesuaianStokOut(
+            barang_id=barang.id,
+            stok_gudang=float(barang.stok_gudang),
+            stok_dalam_perjalanan=float(barang.stok_dalam_perjalanan),
+            delta_qty=float(log.qty),
+            catatan=log.catatan or payload.catatan,
+            log_mutasi_id=log.id,
+            created_at=log.created_at,
+        )
+    except HTTPException:
+        db.rollback()
+        raise
+    except InsufficientStockError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        )
+    except StockError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        )
+    except Exception:
+        db.rollback()
+        raise
