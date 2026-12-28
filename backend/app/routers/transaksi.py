@@ -1,5 +1,5 @@
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import (
@@ -8,6 +8,7 @@ from fastapi import (
     File,
     Form,
     HTTPException,
+    Query,
     Response,
     UploadFile,
     status,
@@ -25,23 +26,32 @@ from app.core.security import (
     ensure_posko_access,
     get_current_user,
     require_admin,
+    require_roles,
 )
+from app.models.base import utcnow
 from app.models.master import BarangLogistik, Donatur, Posko, User
 from app.models.transaksi import (
     DetailKondisiPosko,
+    DetailPermintaanPosko,
     DetailTransaksiMasuk,
     LogKondisiPosko,
+    PermintaanPosko,
     TransaksiMasuk,
 )
 from app.schemas.transaksi import (
     DetailKondisiOut,
+    DetailPermintaanOut,
     DonasiItemIn,
     DonasiItemOut,
     DonasiMasukOut,
+    KeputusanPermintaanIn,
     LaporanKondisiIn,
     LaporanKondisiOut,
     PenyesuaianStokIn,
     PenyesuaianStokOut,
+    PermintaanItemIn,
+    PermintaanPoskoCreate,
+    PermintaanPoskoOut,
 )
 from app.services.file_service import (
     UploadTooLargeError,
@@ -504,6 +514,330 @@ def create_laporan_kondisi(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         )
+    except Exception:
+        db.rollback()
+        raise
+
+
+# ---------------------------------------------------------------------------
+# Permintaan Posko
+# ---------------------------------------------------------------------------
+def _build_permintaan_request_hash(
+    *,
+    posko_id: int,
+    catatan_lapangan: str | None,
+    tag_urgensi: list[str] | None,
+    items: list[PermintaanItemIn],
+) -> str:
+    canonical_items = [
+        {
+            "barang_id": item.barang_id,
+            "qty_minta": format(item.qty_minta.quantize(Decimal("0.01")), "f"),
+        }
+        for item in sorted(items, key=lambda item: item.barang_id)
+    ]
+    return canonical_json_hash(
+        {
+            "posko_id": posko_id,
+            "catatan_lapangan": catatan_lapangan,
+            "tag_urgensi": tag_urgensi,
+            "items": canonical_items,
+        }
+    )
+
+
+def _find_existing_permintaan(
+    db: Session, created_by: int, client_request_id: str
+) -> PermintaanPosko | None:
+    return db.scalar(
+        select(PermintaanPosko).where(
+            PermintaanPosko.created_by == created_by,
+            PermintaanPosko.client_request_id == client_request_id,
+        )
+    )
+
+
+def _build_permintaan_out(
+    db: Session, permintaan: PermintaanPosko
+) -> PermintaanPoskoOut:
+    detail_rows = db.execute(
+        select(DetailPermintaanPosko, BarangLogistik)
+        .join(
+            BarangLogistik,
+            BarangLogistik.id == DetailPermintaanPosko.barang_id,
+        )
+        .where(DetailPermintaanPosko.permintaan_id == permintaan.id)
+        .order_by(DetailPermintaanPosko.barang_id.asc())
+    ).all()
+    items = [
+        DetailPermintaanOut(
+            id=detail.id,
+            barang_id=detail.barang_id,
+            nama_barang=barang.nama_barang,
+            satuan_dasar=barang.satuan_dasar,
+            qty_minta=float(detail.qty_minta),
+        )
+        for detail, barang in detail_rows
+    ]
+    return PermintaanPoskoOut(
+        id=permintaan.id,
+        client_request_id=permintaan.client_request_id,
+        posko_id=permintaan.posko_id,
+        created_by=permintaan.created_by,
+        catatan_lapangan=permintaan.catatan_lapangan,
+        tag_urgensi=permintaan.tag_urgensi,
+        status=permintaan.status,
+        diputuskan_oleh=permintaan.diputuskan_oleh,
+        diputuskan_at=permintaan.diputuskan_at,
+        alasan_tolak=permintaan.alasan_tolak,
+        tgl_minta=permintaan.tgl_minta,
+        items=items,
+    )
+
+
+def _reuse_existing_permintaan(
+    *,
+    db: Session,
+    existing: PermintaanPosko,
+    request_hash: str,
+    response: Response,
+) -> PermintaanPoskoOut:
+    if existing.request_hash != request_hash:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="client_request_id sudah dipakai dengan payload berbeda",
+        )
+    response.status_code = status.HTTP_200_OK
+    return _build_permintaan_out(db, existing)
+
+
+@router.get(
+    "/permintaan-posko",
+    response_model=list[PermintaanPoskoOut],
+    tags=["Transaksi"],
+)
+def list_permintaan_posko(
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_roles("admin", "posko"))],
+    status_filter: Literal[
+        "menunggu", "disetujui", "diproses_sebagian", "selesai", "ditolak"
+    ]
+    | None = Query(default=None, alias="status"),
+) -> list[PermintaanPoskoOut]:
+    stmt = select(PermintaanPosko)
+
+    if current_user.role == "posko":
+        if current_user.posko_id is None:
+            return []
+        stmt = stmt.where(PermintaanPosko.posko_id == current_user.posko_id)
+
+    if status_filter is not None:
+        stmt = stmt.where(PermintaanPosko.status == status_filter)
+
+    stmt = stmt.order_by(
+        PermintaanPosko.tgl_minta.desc(), PermintaanPosko.id.desc()
+    )
+    rows = list(db.scalars(stmt).all())
+    return [_build_permintaan_out(db, permintaan) for permintaan in rows]
+
+
+@router.get(
+    "/permintaan-posko/{permintaan_id}",
+    response_model=PermintaanPoskoOut,
+    tags=["Transaksi"],
+)
+def get_permintaan_posko(
+    permintaan_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_roles("admin", "posko"))],
+) -> PermintaanPoskoOut:
+    permintaan = db.get(PermintaanPosko, permintaan_id)
+    if permintaan is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Permintaan posko tidak ditemukan",
+        )
+    ensure_posko_access(current_user, permintaan.posko_id)
+    return _build_permintaan_out(db, permintaan)
+
+
+@router.post(
+    "/permintaan-posko",
+    response_model=PermintaanPoskoOut,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Transaksi"],
+)
+def create_permintaan_posko(
+    response: Response,
+    payload: PermintaanPoskoCreate,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_roles("admin", "posko"))],
+) -> PermintaanPoskoOut:
+    created_by = current_user.id
+    client_request_id_clean = _parse_client_request_id(payload.client_request_id)
+
+    if current_user.role == "posko":
+        if current_user.posko_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Akun posko tidak terhubung ke posko mana pun",
+            )
+        if (
+            payload.posko_id is not None
+            and payload.posko_id != current_user.posko_id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Anda tidak memiliki akses ke posko ini",
+            )
+        effective_posko_id = current_user.posko_id
+    else:
+        if payload.posko_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="posko_id wajib diisi untuk role admin",
+            )
+        effective_posko_id = payload.posko_id
+
+    sorted_items = sorted(payload.items, key=lambda item: item.barang_id)
+    request_hash = _build_permintaan_request_hash(
+        posko_id=effective_posko_id,
+        catatan_lapangan=payload.catatan_lapangan,
+        tag_urgensi=payload.tag_urgensi,
+        items=sorted_items,
+    )
+
+    existing = _find_existing_permintaan(db, created_by, client_request_id_clean)
+    if existing is not None:
+        return _reuse_existing_permintaan(
+            db=db,
+            existing=existing,
+            request_hash=request_hash,
+            response=response,
+        )
+
+    try:
+        posko = db.get(Posko, effective_posko_id)
+        if posko is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Posko tidak ditemukan",
+            )
+        if not posko.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Posko tidak aktif",
+            )
+
+        barang_ids = [item.barang_id for item in sorted_items]
+        barang_rows = db.scalars(
+            select(BarangLogistik)
+            .where(BarangLogistik.id.in_(barang_ids))
+            .order_by(BarangLogistik.id.asc())
+        ).all()
+        barang_map = {row.id: row for row in barang_rows}
+        for item in sorted_items:
+            barang = barang_map.get(item.barang_id)
+            if barang is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Barang {item.barang_id} tidak ditemukan",
+                )
+            if not barang.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Barang {item.barang_id} tidak aktif",
+                )
+
+        permintaan = PermintaanPosko(
+            client_request_id=client_request_id_clean,
+            request_hash=request_hash,
+            posko_id=effective_posko_id,
+            created_by=created_by,
+            catatan_lapangan=payload.catatan_lapangan,
+            tag_urgensi=payload.tag_urgensi,
+            status="menunggu",
+        )
+        db.add(permintaan)
+        db.flush()
+
+        for item in sorted_items:
+            db.add(
+                DetailPermintaanPosko(
+                    permintaan_id=permintaan.id,
+                    barang_id=item.barang_id,
+                    qty_minta=item.qty_minta,
+                )
+            )
+
+        db.commit()
+        db.refresh(permintaan)
+        return _build_permintaan_out(db, permintaan)
+    except IntegrityError:
+        db.rollback()
+        existing = _find_existing_permintaan(
+            db, created_by, client_request_id_clean
+        )
+        if existing is not None:
+            return _reuse_existing_permintaan(
+                db=db,
+                existing=existing,
+                request_hash=request_hash,
+                response=response,
+            )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Konflik data saat menyimpan permintaan",
+        )
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.patch(
+    "/permintaan-posko/{permintaan_id}/keputusan",
+    response_model=PermintaanPoskoOut,
+    tags=["Transaksi"],
+)
+def decide_permintaan_posko(
+    permintaan_id: int,
+    payload: KeputusanPermintaanIn,
+    db: Annotated[Session, Depends(get_db)],
+    current_admin: Annotated[User, Depends(require_admin)],
+) -> PermintaanPoskoOut:
+    try:
+        permintaan = db.scalar(
+            select(PermintaanPosko)
+            .where(PermintaanPosko.id == permintaan_id)
+            .with_for_update()
+        )
+        if permintaan is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Permintaan posko tidak ditemukan",
+            )
+        if permintaan.status != "menunggu":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Permintaan sudah diputuskan",
+            )
+
+        permintaan.status = payload.keputusan
+        permintaan.diputuskan_oleh = current_admin.id
+        permintaan.diputuskan_at = utcnow()
+        permintaan.alasan_tolak = (
+            payload.alasan_tolak if payload.keputusan == "ditolak" else None
+        )
+
+        db.commit()
+        db.refresh(permintaan)
+        return _build_permintaan_out(db, permintaan)
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception:
         db.rollback()
         raise

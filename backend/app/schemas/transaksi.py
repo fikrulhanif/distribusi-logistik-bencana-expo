@@ -1,7 +1,14 @@
 from datetime import date
 from decimal import Decimal
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from app.schemas.common import UtcDatetime
 
@@ -115,3 +122,98 @@ class LaporanKondisiOut(BaseModel):
     sisa_stok: list[DetailKondisiOut]
     skor_prioritas: float
     status_urgensi: str
+
+
+class PermintaanItemIn(BaseModel):
+    barang_id: int = Field(gt=0)
+    qty_minta: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+
+
+class PermintaanPoskoCreate(BaseModel):
+    client_request_id: str
+    posko_id: int | None = Field(default=None, gt=0)
+    catatan_lapangan: str | None = None
+    tag_urgensi: list[str] | None = None
+    items: list[PermintaanItemIn] = Field(min_length=1)
+
+    @field_validator("catatan_lapangan")
+    @classmethod
+    def validate_catatan_lapangan(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
+    @field_validator("tag_urgensi")
+    @classmethod
+    def validate_tag_urgensi(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned: list[str] = []
+        for tag in value:
+            tag_clean = tag.strip()
+            if not tag_clean:
+                raise ValueError("tag_urgensi tidak boleh berisi string kosong")
+            cleaned.append(tag_clean)
+        return cleaned or None
+
+    @field_validator("items")
+    @classmethod
+    def validate_unique_barang(
+        cls, items: list[PermintaanItemIn]
+    ) -> list[PermintaanItemIn]:
+        seen: set[int] = set()
+        for item in items:
+            if item.barang_id in seen:
+                raise ValueError(
+                    f"barang_id duplikat pada items: {item.barang_id}"
+                )
+            seen.add(item.barang_id)
+        return items
+
+
+class DetailPermintaanOut(BaseModel):
+    id: int
+    barang_id: int
+    nama_barang: str
+    satuan_dasar: str
+    qty_minta: float
+
+
+class PermintaanPoskoOut(BaseModel):
+    id: int
+    client_request_id: str
+    posko_id: int
+    created_by: int
+    catatan_lapangan: str | None
+    tag_urgensi: list[str] | None
+    status: str
+    diputuskan_oleh: int | None
+    diputuskan_at: UtcDatetime | None
+    alasan_tolak: str | None
+    tgl_minta: UtcDatetime
+    items: list[DetailPermintaanOut]
+
+
+class KeputusanPermintaanIn(BaseModel):
+    keputusan: Literal["disetujui", "ditolak"]
+    alasan_tolak: str | None = None
+
+    @field_validator("alasan_tolak")
+    @classmethod
+    def validate_alasan_tolak(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
+    @model_validator(mode="after")
+    def validate_keputusan(self) -> "KeputusanPermintaanIn":
+        if self.keputusan == "ditolak":
+            if not self.alasan_tolak:
+                raise ValueError(
+                    "alasan_tolak wajib diisi jika permintaan ditolak"
+                )
+        else:
+            self.alasan_tolak = None
+        return self
