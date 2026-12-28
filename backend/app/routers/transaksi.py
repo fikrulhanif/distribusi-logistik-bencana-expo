@@ -238,9 +238,11 @@ def create_donasi_masuk(
             detail="Donatur tidak aktif",
         )
 
-    barang_map = lock_barang_rows(db, [item.barang_id for item in parsed_items])
     saved_filename: str | None = None
     try:
+        barang_map = lock_barang_rows(
+            db, [item.barang_id for item in parsed_items]
+        )
         for item in parsed_items:
             barang = barang_map.get(item.barang_id)
             if barang is None:
@@ -286,6 +288,9 @@ def create_donasi_masuk(
             )
 
         db.commit()
+        # Commit berhasil: file sudah menjadi milik record DB, jangan dihapus
+        # jika terjadi error saat refresh/serialisasi response.
+        saved_filename = None
         db.refresh(trx)
         return _build_donasi_out(db, trx, admin_id)
     except IntegrityError:

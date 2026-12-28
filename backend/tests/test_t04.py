@@ -361,6 +361,79 @@ def test_donasi_masuk_idempotency_conflict_returns_409(client, db, base_data):
     assert db.scalar(select(func.count()).select_from(LogMutasiStok)) == 1
 
 
+def test_donasi_masuk_integrity_error_race_cleans_file(
+    client, db, base_data, test_upload_dir, monkeypatch
+):
+    import app.routers.transaksi as transaksi_router
+
+    headers = _login(client, "admin@test.id")
+    b1 = base_data["barang1"]
+    request_id = str(uuid.uuid4())
+    form = _donasi_form(
+        base_data,
+        client_request_id=request_id,
+        items=[{"barang_id": b1.id, "qty": 5}],
+    )
+
+    first = client.post(
+        f"{API}/donasi-masuk",
+        headers=headers,
+        data=form,
+        files={"foto_nota": ("nota.png", PNG_BYTES, "image/png")},
+    )
+    assert first.status_code == 201, first.text
+    old_filename = first.json()["foto_nota"]
+
+    real_find = transaksi_router._find_existing_donasi
+    calls = {"count": 0}
+
+    def fake_find(db_arg, admin_id, client_request_id):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return None
+        return real_find(db_arg, admin_id, client_request_id)
+
+    monkeypatch.setattr(transaksi_router, "_find_existing_donasi", fake_find)
+
+    # Simulasi race: pre-check tidak menemukan existing, insert kena
+    # IntegrityError -> rollback, file baru dihapus, data lama dikembalikan.
+    calls["count"] = 0
+    replay = client.post(
+        f"{API}/donasi-masuk",
+        headers=headers,
+        data=form,
+        files={"foto_nota": ("nota.png", PNG_BYTES, "image/png")},
+    )
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["id"] == first.json()["id"]
+    assert replay.json()["foto_nota"] == old_filename
+    assert calls["count"] >= 2
+    files_on_disk = [p.name for p in test_upload_dir.iterdir() if p.is_file()]
+    assert files_on_disk == [old_filename]
+
+    # Race dengan payload berbeda -> 409 dan file baru tetap dibersihkan.
+    calls["count"] = 0
+    conflict_form = _donasi_form(
+        base_data,
+        client_request_id=request_id,
+        items=[{"barang_id": b1.id, "qty": 6}],
+    )
+    conflict = client.post(
+        f"{API}/donasi-masuk",
+        headers=headers,
+        data=conflict_form,
+        files={"foto_nota": ("nota.png", PNG_BYTES, "image/png")},
+    )
+    assert conflict.status_code == 409, conflict.text
+    files_on_disk = [p.name for p in test_upload_dir.iterdir() if p.is_file()]
+    assert files_on_disk == [old_filename]
+
+    db.expire_all()
+    assert db.get(BarangLogistik, b1.id).stok_gudang == Decimal("105.00")
+    assert db.scalar(select(func.count()).select_from(TransaksiMasuk)) == 1
+    assert db.scalar(select(func.count()).select_from(LogMutasiStok)) == 1
+
+
 def test_donasi_masuk_validation_errors(
     client, db, base_data, test_upload_dir, monkeypatch
 ):

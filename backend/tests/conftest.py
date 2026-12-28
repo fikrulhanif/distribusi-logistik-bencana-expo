@@ -1,4 +1,9 @@
 import os
+
+os.environ.setdefault(
+    "SECRET_KEY", "test-logisiaga-signing-key-32-karakter-aman"
+)
+
 from decimal import Decimal
 
 import pymysql
