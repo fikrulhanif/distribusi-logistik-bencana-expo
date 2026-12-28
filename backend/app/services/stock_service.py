@@ -2,9 +2,11 @@ from collections.abc import Iterable
 from decimal import Decimal
 
 from sqlalchemy import select
+from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.orm import Session
 
 from app.models.audit import LogMutasiStok
+from app.models.base import utcnow
 from app.models.master import BarangLogistik, StokPosko
 
 
@@ -191,24 +193,64 @@ def tambah_stok_posko(
     barang_id: int,
     qty: Decimal | int | float | str,
 ) -> StokPosko:
-    """Increase (or create) stok_posko row for a posko and barang."""
+    """Atomically increase (or create) stok_posko row using MySQL upsert.
+
+    Avoids gap-lock/IntegrityError races under READ COMMITTED when two
+    transactions touch a not-yet-existing (posko_id, barang_id) row.
+    """
     qty_dec = _to_decimal(qty)
     if qty_dec < 0:
         raise StockError("Qty stok posko tidak boleh negatif")
+    now = utcnow()
+    stmt = mysql_insert(StokPosko).values(
+        posko_id=posko_id,
+        barang_id=barang_id,
+        sisa_stok=qty_dec,
+        updated_at=now,
+    )
+    stmt = stmt.on_duplicate_key_update(
+        sisa_stok=StokPosko.sisa_stok + stmt.inserted.sisa_stok,
+        updated_at=now,
+    )
+    db.execute(stmt)
     row = db.scalar(
         select(StokPosko)
         .where(StokPosko.posko_id == posko_id, StokPosko.barang_id == barang_id)
-        .with_for_update()
+        .execution_options(populate_existing=True)
     )
-    if row is None:
-        row = StokPosko(
-            posko_id=posko_id,
-            barang_id=barang_id,
-            sisa_stok=qty_dec,
-        )
-        db.add(row)
-    else:
-        row.sisa_stok = _to_decimal(row.sisa_stok) + qty_dec
+    assert row is not None
+    return row
+
+
+def set_stok_posko(
+    db: Session,
+    *,
+    posko_id: int,
+    barang_id: int,
+    sisa_stok: Decimal | int | float | str,
+) -> StokPosko:
+    """Atomically set (or create) stok_posko.sisa_stok using MySQL upsert."""
+    qty_dec = _to_decimal(sisa_stok)
+    if qty_dec < 0:
+        raise StockError("sisa_stok tidak boleh negatif")
+    now = utcnow()
+    stmt = mysql_insert(StokPosko).values(
+        posko_id=posko_id,
+        barang_id=barang_id,
+        sisa_stok=qty_dec,
+        updated_at=now,
+    )
+    stmt = stmt.on_duplicate_key_update(
+        sisa_stok=stmt.inserted.sisa_stok,
+        updated_at=now,
+    )
+    db.execute(stmt)
+    row = db.scalar(
+        select(StokPosko)
+        .where(StokPosko.posko_id == posko_id, StokPosko.barang_id == barang_id)
+        .execution_options(populate_existing=True)
+    )
+    assert row is not None
     return row
 
 

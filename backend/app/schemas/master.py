@@ -225,6 +225,49 @@ class PoskoOut(BaseModel):
     # Dihitung on-read oleh scoring_service (tidak disimpan di tabel posko).
     skor_prioritas: float | None = None
     status_urgensi: str | None = None
+    tgl_kirim_terakhir: UtcDatetime | None = None
+
+
+class RincianBobotOut(BaseModel):
+    s_okupansi: float
+    s_defisit: float
+    s_jeda: float
+    bobot_okupansi: float
+    bobot_defisit: float
+    bobot_jeda: float
+    kontribusi_okupansi: float
+    kontribusi_defisit: float
+    kontribusi_jeda: float
+    hari_jeda: int | None
+
+
+class PoskoPetaOut(BaseModel):
+    id: int
+    nama_posko: str
+    alamat: str
+    lat: float
+    lng: float
+    kapasitas_jiwa: int
+    jml_pengungsi: int
+    is_active: bool
+    skor_prioritas: float
+    status_urgensi: str
+    jarak_km: float | None
+    tgl_kirim_terakhir: UtcDatetime | None
+    rincian_bobot: RincianBobotOut
+
+
+class StokPoskoOut(BaseModel):
+    id: int
+    posko_id: int
+    barang_id: int
+    nama_barang: str
+    satuan_dasar: str
+    nama_kemasan: str | None
+    isi_per_kemasan: float | None
+    is_pokok: bool
+    sisa_stok: float
+    updated_at: UtcDatetime
 
 
 class PoskoCreate(BaseModel):

@@ -20,13 +20,26 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.idempotency import canonical_json_hash
-from app.core.security import build_file_url, require_admin
-from app.models.master import Donatur, User
-from app.models.transaksi import DetailTransaksiMasuk, TransaksiMasuk
+from app.core.security import (
+    build_file_url,
+    ensure_posko_access,
+    get_current_user,
+    require_admin,
+)
+from app.models.master import BarangLogistik, Donatur, Posko, User
+from app.models.transaksi import (
+    DetailKondisiPosko,
+    DetailTransaksiMasuk,
+    LogKondisiPosko,
+    TransaksiMasuk,
+)
 from app.schemas.transaksi import (
+    DetailKondisiOut,
     DonasiItemIn,
     DonasiItemOut,
     DonasiMasukOut,
+    LaporanKondisiIn,
+    LaporanKondisiOut,
     PenyesuaianStokIn,
     PenyesuaianStokOut,
 )
@@ -38,11 +51,13 @@ from app.services.file_service import (
     read_upload_file,
     save_validated_image,
 )
+from app.services.scoring_service import calculate_single_posko_score
 from app.services.stock_service import (
     InsufficientStockError,
     StockError,
     lock_barang_rows,
     sesuaikan_stok,
+    set_stok_posko,
     tambah_stok_masuk,
 )
 
@@ -372,6 +387,117 @@ def penyesuaian_stok(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         )
+    except StockError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        )
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.post(
+    "/posko/{posko_id}/laporan-kondisi",
+    response_model=LaporanKondisiOut,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Transaksi"],
+)
+def create_laporan_kondisi(
+    posko_id: int,
+    payload: LaporanKondisiIn,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> LaporanKondisiOut:
+    ensure_posko_access(current_user, posko_id)
+
+    sorted_items = sorted(payload.sisa_stok, key=lambda item: item.barang_id)
+    barang_ids = [item.barang_id for item in sorted_items]
+
+    try:
+        posko = db.scalar(
+            select(Posko).where(Posko.id == posko_id).with_for_update()
+        )
+        if posko is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Posko tidak ditemukan",
+            )
+        if not posko.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Posko tidak aktif",
+            )
+
+        if barang_ids:
+            barang_rows = db.scalars(
+                select(BarangLogistik)
+                .where(BarangLogistik.id.in_(barang_ids))
+                .order_by(BarangLogistik.id.asc())
+            ).all()
+            barang_map = {row.id: row for row in barang_rows}
+            for item in sorted_items:
+                barang = barang_map.get(item.barang_id)
+                if barang is None:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail=f"Barang {item.barang_id} tidak ditemukan",
+                    )
+                if not barang.is_active:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Barang {item.barang_id} tidak aktif",
+                    )
+
+        log = LogKondisiPosko(
+            posko_id=posko.id,
+            user_id=current_user.id,
+            jml_pengungsi=payload.jml_pengungsi,
+            catatan_kondisi=payload.catatan_kondisi,
+        )
+        db.add(log)
+        db.flush()
+
+        posko.jml_pengungsi = payload.jml_pengungsi
+
+        details: list[DetailKondisiPosko] = []
+        for item in sorted_items:
+            detail = DetailKondisiPosko(
+                log_kondisi_id=log.id,
+                barang_id=item.barang_id,
+                sisa_stok=item.sisa_stok,
+            )
+            db.add(detail)
+            details.append(detail)
+            set_stok_posko(
+                db,
+                posko_id=posko.id,
+                barang_id=item.barang_id,
+                sisa_stok=item.sisa_stok,
+            )
+
+        db.commit()
+        db.refresh(log)
+        db.refresh(posko)
+        for detail in details:
+            db.refresh(detail)
+
+        score = calculate_single_posko_score(db, posko)
+        return LaporanKondisiOut(
+            id=log.id,
+            posko_id=log.posko_id,
+            user_id=log.user_id,
+            jml_pengungsi=log.jml_pengungsi,
+            catatan_kondisi=log.catatan_kondisi,
+            tgl_lapor=log.tgl_lapor,
+            sisa_stok=[DetailKondisiOut.model_validate(d) for d in details],
+            skor_prioritas=score.skor_prioritas,
+            status_urgensi=score.status_urgensi,
+        )
+    except HTTPException:
+        db.rollback()
+        raise
     except StockError as exc:
         db.rollback()
         raise HTTPException(

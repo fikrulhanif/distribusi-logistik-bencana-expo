@@ -1,17 +1,23 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.security import get_current_user, require_admin
+from app.core.security import (
+    ensure_posko_access,
+    get_current_user,
+    require_admin,
+    require_roles,
+)
 from app.models.master import (
     BarangLogistik,
     Donatur,
     KategoriBarang,
     Posko,
+    StokPosko,
     User,
 )
 from app.schemas.master import (
@@ -26,9 +32,18 @@ from app.schemas.master import (
     KategoriUpdate,
     PoskoCreate,
     PoskoOut,
+    PoskoPetaOut,
     PoskoUpdate,
+    RincianBobotOut,
+    StokPoskoOut,
 )
 from app.schemas.user import UserOut
+from app.services.scoring_service import (
+    PoskoScoreResult,
+    calculate_posko_scores,
+    calculate_single_posko_score,
+    rank_posko_scores,
+)
 
 router = APIRouter(tags=["Master"])
 
@@ -357,8 +372,7 @@ def update_donatur(
 # ---------------------------------------------------------------------------
 # Posko
 # ---------------------------------------------------------------------------
-def _posko_out(posko: Posko) -> PoskoOut:
-    # skor_prioritas & status_urgensi akan diisi on-read oleh scoring_service (T05).
+def _posko_out(posko: Posko, score: PoskoScoreResult) -> PoskoOut:
     return PoskoOut(
         id=posko.id,
         nama_posko=posko.nama_posko,
@@ -370,9 +384,86 @@ def _posko_out(posko: Posko) -> PoskoOut:
         is_active=posko.is_active,
         created_at=posko.created_at,
         updated_at=posko.updated_at,
-        skor_prioritas=None,
-        status_urgensi=None,
+        skor_prioritas=score.skor_prioritas,
+        status_urgensi=score.status_urgensi,
+        tgl_kirim_terakhir=score.tgl_kirim_terakhir,
     )
+
+
+@router.get("/posko/peta", response_model=list[PoskoPetaOut])
+def get_posko_peta(
+    db: Annotated[Session, Depends(get_db)],
+    _: Annotated[User, Depends(require_roles("admin", "relawan"))],
+    lat: float | None = Query(default=None, ge=-90, le=90),
+    lng: float | None = Query(default=None, ge=-180, le=180),
+) -> list[PoskoPetaOut]:
+    if (lat is None) != (lng is None):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Parameter lat dan lng harus diisi bersamaan",
+        )
+
+    ranked = rank_posko_scores(db, origin_lat=lat, origin_lng=lng)
+    return [
+        PoskoPetaOut(
+            id=posko.id,
+            nama_posko=posko.nama_posko,
+            alamat=posko.alamat,
+            lat=float(posko.lat),
+            lng=float(posko.lng),
+            kapasitas_jiwa=posko.kapasitas_jiwa,
+            jml_pengungsi=posko.jml_pengungsi,
+            is_active=posko.is_active,
+            skor_prioritas=score.skor_prioritas,
+            status_urgensi=score.status_urgensi,
+            jarak_km=score.jarak_km,
+            tgl_kirim_terakhir=score.tgl_kirim_terakhir,
+            rincian_bobot=RincianBobotOut(**score.rincian_bobot),
+        )
+        for posko, score in ranked
+    ]
+
+
+@router.get("/posko/{posko_id}/stok", response_model=list[StokPoskoOut])
+def get_posko_stok(
+    posko_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> list[StokPoskoOut]:
+    ensure_posko_access(current_user, posko_id)
+
+    posko = db.get(Posko, posko_id)
+    if posko is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Posko tidak ditemukan",
+        )
+
+    rows = db.execute(
+        select(StokPosko, BarangLogistik)
+        .join(BarangLogistik, BarangLogistik.id == StokPosko.barang_id)
+        .where(StokPosko.posko_id == posko_id)
+        .order_by(BarangLogistik.nama_barang.asc())
+    ).all()
+    return [
+        StokPoskoOut(
+            id=stok.id,
+            posko_id=stok.posko_id,
+            barang_id=stok.barang_id,
+            nama_barang=barang.nama_barang,
+            satuan_dasar=barang.satuan_dasar,
+            nama_kemasan=barang.nama_kemasan,
+            isi_per_kemasan=(
+                float(barang.isi_per_kemasan)
+                if barang.isi_per_kemasan is not None
+                else None
+            ),
+            is_pokok=barang.is_pokok,
+            sisa_stok=float(stok.sisa_stok),
+            updated_at=stok.updated_at,
+        )
+        for stok, barang in rows
+    ]
 
 
 @router.get("/posko", response_model=list[PoskoOut])
@@ -390,8 +481,9 @@ def list_posko(
     elif not (include_inactive and current_user.role == "admin"):
         stmt = stmt.where(Posko.is_active.is_(True))
 
-    poskos = db.scalars(stmt).all()
-    return [_posko_out(posko) for posko in poskos]
+    poskos = list(db.scalars(stmt).all())
+    scores = calculate_posko_scores(db, poskos)
+    return [_posko_out(posko, scores[posko.id]) for posko in poskos]
 
 
 @router.post("/posko", response_model=PoskoOut, status_code=status.HTTP_201_CREATED)
@@ -412,7 +504,8 @@ def create_posko(
     db.add(posko)
     _commit_or_conflict(db, "Data posko gagal disimpan")
     db.refresh(posko)
-    return _posko_out(posko)
+    score = calculate_single_posko_score(db, posko)
+    return _posko_out(posko, score)
 
 
 @router.put("/posko/{posko_id}", response_model=PoskoOut)
@@ -459,7 +552,8 @@ def update_posko(
 
     _commit_or_conflict(db, "Data posko gagal disimpan")
     db.refresh(posko)
-    return _posko_out(posko)
+    score = calculate_single_posko_score(db, posko)
+    return _posko_out(posko, score)
 
 
 # ---------------------------------------------------------------------------
