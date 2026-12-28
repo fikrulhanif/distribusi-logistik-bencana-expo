@@ -96,11 +96,17 @@ class BarangCreate(BaseModel):
     nama_barang: str = Field(min_length=1, max_length=120)
     satuan_dasar: str = Field(min_length=1, max_length=20)
     nama_kemasan: str | None = Field(default=None, max_length=50)
-    isi_per_kemasan: Decimal | None = Field(default=None, gt=0)
+    isi_per_kemasan: Decimal | None = Field(
+        default=None, gt=0, max_digits=12, decimal_places=2
+    )
     is_pokok: bool = False
-    kebutuhan_per_orang: Decimal | None = Field(default=None, gt=0)
+    kebutuhan_per_orang: Decimal | None = Field(
+        default=None, gt=0, max_digits=10, decimal_places=4
+    )
     jenis_kebutuhan: JenisKebutuhan | None = None
-    min_stok_alert: Decimal = Field(default=Decimal("10.00"), ge=0)
+    min_stok_alert: Decimal = Field(
+        default=Decimal("10.00"), ge=0, max_digits=12, decimal_places=2
+    )
 
     @field_validator("nama_barang", "satuan_dasar")
     @classmethod
@@ -126,11 +132,17 @@ class BarangUpdate(BaseModel):
     nama_barang: str | None = Field(default=None, min_length=1, max_length=120)
     satuan_dasar: str | None = Field(default=None, min_length=1, max_length=20)
     nama_kemasan: str | None = Field(default=None, max_length=50)
-    isi_per_kemasan: Decimal | None = Field(default=None, gt=0)
+    isi_per_kemasan: Decimal | None = Field(
+        default=None, gt=0, max_digits=12, decimal_places=2
+    )
     is_pokok: bool | None = None
-    kebutuhan_per_orang: Decimal | None = Field(default=None, gt=0)
+    kebutuhan_per_orang: Decimal | None = Field(
+        default=None, gt=0, max_digits=10, decimal_places=4
+    )
     jenis_kebutuhan: JenisKebutuhan | None = None
-    min_stok_alert: Decimal | None = Field(default=None, ge=0)
+    min_stok_alert: Decimal | None = Field(
+        default=None, ge=0, max_digits=12, decimal_places=2
+    )
     is_active: bool | None = None
 
     @field_validator("nama_barang", "satuan_dasar")
@@ -218,8 +230,8 @@ class PoskoOut(BaseModel):
 class PoskoCreate(BaseModel):
     nama_posko: str = Field(min_length=1, max_length=120)
     alamat: str = Field(min_length=1)
-    lat: Decimal = Field(ge=-90, le=90)
-    lng: Decimal = Field(ge=-180, le=180)
+    lat: Decimal = Field(ge=-90, le=90, max_digits=10, decimal_places=7)
+    lng: Decimal = Field(ge=-180, le=180, max_digits=10, decimal_places=7)
     kapasitas_jiwa: int = Field(gt=0)
     jml_pengungsi: int = Field(default=0, ge=0)
 
@@ -232,8 +244,12 @@ class PoskoCreate(BaseModel):
 class PoskoUpdate(BaseModel):
     nama_posko: str | None = Field(default=None, min_length=1, max_length=120)
     alamat: str | None = Field(default=None, min_length=1)
-    lat: Decimal | None = Field(default=None, ge=-90, le=90)
-    lng: Decimal | None = Field(default=None, ge=-180, le=180)
+    lat: Decimal | None = Field(
+        default=None, ge=-90, le=90, max_digits=10, decimal_places=7
+    )
+    lng: Decimal | None = Field(
+        default=None, ge=-180, le=180, max_digits=10, decimal_places=7
+    )
     kapasitas_jiwa: int | None = Field(default=None, gt=0)
     jml_pengungsi: int | None = Field(default=None, ge=0)
     is_active: bool | None = None

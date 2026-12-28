@@ -10,12 +10,15 @@ keduanya dihitung on-read oleh scoring_service.
 
 import os
 from decimal import Decimal
+from pathlib import Path
 
+from dotenv import load_dotenv
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.core.security import hash_password
+from app.models.audit import LogMutasiStok
 from app.models.master import (
     BarangLogistik,
     Donatur,
@@ -24,6 +27,7 @@ from app.models.master import (
     User,
 )
 
+load_dotenv(Path(__file__).resolve().parent / ".env")
 SEED_PASSWORD = os.getenv("SEED_PASSWORD", "secret")
 
 KATEGORI_DATA = [
@@ -188,7 +192,36 @@ def _seed_kategori(db: Session) -> dict[str, KategoriBarang]:
     return result
 
 
-def _seed_barang(db: Session, kategori_map: dict[str, KategoriBarang]) -> None:
+def _ensure_saldo_awal_ledger(
+    db: Session, barang: BarangLogistik, admin_id: int
+) -> None:
+    if barang.stok_gudang <= 0:
+        return
+    existing = db.scalar(
+        select(LogMutasiStok).where(
+            LogMutasiStok.barang_id == barang.id,
+            LogMutasiStok.referensi_tipe == "seed",
+            LogMutasiStok.referensi_id == barang.id,
+        )
+    )
+    if existing is not None:
+        return
+    db.add(
+        LogMutasiStok(
+            barang_id=barang.id,
+            tipe="penyesuaian",
+            qty=barang.stok_gudang,
+            referensi_tipe="seed",
+            referensi_id=barang.id,
+            catatan="Saldo awal gudang (seed)",
+            user_id=admin_id,
+        )
+    )
+
+
+def _seed_barang(
+    db: Session, kategori_map: dict[str, KategoriBarang], admin_id: int
+) -> None:
     for (
         nama_barang,
         nama_kategori,
@@ -204,10 +237,8 @@ def _seed_barang(db: Session, kategori_map: dict[str, KategoriBarang]) -> None:
         barang = db.scalar(
             select(BarangLogistik).where(BarangLogistik.nama_barang == nama_barang)
         )
-        if barang is not None:
-            continue
-        db.add(
-            BarangLogistik(
+        if barang is None:
+            barang = BarangLogistik(
                 kategori_id=kategori_map[nama_kategori].id,
                 nama_barang=nama_barang,
                 satuan_dasar=satuan_dasar,
@@ -221,7 +252,9 @@ def _seed_barang(db: Session, kategori_map: dict[str, KategoriBarang]) -> None:
                 min_stok_alert=min_stok_alert,
                 is_active=True,
             )
-        )
+            db.add(barang)
+            db.flush()
+        _ensure_saldo_awal_ledger(db, barang, admin_id)
 
 
 def _seed_donatur(db: Session) -> None:
@@ -268,13 +301,12 @@ def _seed_posko(db: Session) -> dict[str, Posko]:
     return result
 
 
-def _seed_users(db: Session, posko_map: dict[str, Posko]) -> None:
+def _seed_users(db: Session, posko_map: dict[str, Posko]) -> dict[str, User]:
+    result: dict[str, User] = {}
     for nama, email, role, no_hp, posko_name in USER_DATA:
         user = db.scalar(select(User).where(User.email == email))
-        if user is not None:
-            continue
-        db.add(
-            User(
+        if user is None:
+            user = User(
                 nama=nama,
                 email=email,
                 no_hp=no_hp,
@@ -283,17 +315,21 @@ def _seed_users(db: Session, posko_map: dict[str, Posko]) -> None:
                 posko_id=posko_map[posko_name].id if posko_name else None,
                 is_active=True,
             )
-        )
+            db.add(user)
+            db.flush()
+        result[email] = user
+    return result
 
 
 def seed() -> None:
     db = SessionLocal()
     try:
         kategori_map = _seed_kategori(db)
-        _seed_barang(db, kategori_map)
-        _seed_donatur(db)
         posko_map = _seed_posko(db)
-        _seed_users(db, posko_map)
+        users_map = _seed_users(db, posko_map)
+        admin = users_map["admin@logisiaga.id"]
+        _seed_barang(db, kategori_map, admin.id)
+        _seed_donatur(db)
         db.commit()
     except Exception:
         db.rollback()

@@ -246,10 +246,15 @@ def update_barang(
         if "kebutuhan_per_orang" in fields_set
         else barang.kebutuhan_per_orang
     )
+    clear_jenis = (
+        "kebutuhan_per_orang" in fields_set
+        and payload.kebutuhan_per_orang is None
+        and "jenis_kebutuhan" not in fields_set
+    )
     final_jenis = (
         payload.jenis_kebutuhan
         if "jenis_kebutuhan" in fields_set
-        else barang.jenis_kebutuhan
+        else (None if clear_jenis else barang.jenis_kebutuhan)
     )
     if final_kebutuhan is not None and final_jenis is None:
         raise HTTPException(
@@ -271,6 +276,8 @@ def update_barang(
         barang.is_pokok = payload.is_pokok
     if "kebutuhan_per_orang" in fields_set:
         barang.kebutuhan_per_orang = payload.kebutuhan_per_orang
+        if clear_jenis:
+            barang.jenis_kebutuhan = None
     if "jenis_kebutuhan" in fields_set:
         barang.jenis_kebutuhan = payload.jenis_kebutuhan
     if payload.min_stok_alert is not None:
