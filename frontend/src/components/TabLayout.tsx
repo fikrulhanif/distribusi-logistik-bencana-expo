@@ -15,9 +15,10 @@ export interface RoleTabDefinition {
 
 interface RoleTabLayoutProps {
   tabs: RoleTabDefinition[];
+  hiddenScreens?: string[];
 }
 
-export function RoleTabLayout({ tabs }: RoleTabLayoutProps) {
+export function RoleTabLayout({ tabs, hiddenScreens = [] }: RoleTabLayoutProps) {
   return (
     <Tabs
       screenOptions={{
@@ -56,6 +57,9 @@ export function RoleTabLayout({ tabs }: RoleTabLayoutProps) {
             ),
           }}
         />
+      ))}
+      {hiddenScreens.map((name) => (
+        <Tabs.Screen key={name} name={name} options={{ href: null }} />
       ))}
     </Tabs>
   );

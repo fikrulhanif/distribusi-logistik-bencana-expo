@@ -1,0 +1,486 @@
+import { Ionicons } from '@expo/vector-icons';
+import { randomUUID } from 'expo-crypto';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+
+import { api } from '@/api/client';
+import { getApiErrorMessage } from '@/api/errors';
+import { BrandHeader } from '@/components/BrandHeader';
+import { BackLink } from '@/components/ui/BackLink';
+import { FormInput } from '@/components/ui/FormInput';
+import { SelectField, type SelectOption } from '@/components/ui/SelectField';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
+import { Colors, Radius, Spacing } from '@/constants/theme';
+import { useAuth } from '@/context/AuthContext';
+import type { BarangLogistik, Donatur, TipeDonatur } from '@/types/admin';
+import { formatQuantity, parseDecimalInput } from '@/utils/format';
+import { getHeaderSubtitle } from '@/utils/user';
+
+interface DraftItem {
+  key: string;
+  barangId: number | null;
+  qty: string;
+}
+
+const TIPE_LABEL: Record<TipeDonatur, string> = {
+  instansi: 'Instansi',
+  komunitas: 'Komunitas',
+  individu: 'Individu',
+};
+
+function createDraftItem(): DraftItem {
+  return { key: randomUUID(), barangId: null, qty: '' };
+}
+
+export function CreateDonasiScreen() {
+  const { user } = useAuth();
+  const [donaturList, setDonaturList] = useState<Donatur[]>([]);
+  const [barangList, setBarangList] = useState<BarangLogistik[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [clientRequestId, setClientRequestId] = useState(() => randomUUID());
+  const [donaturId, setDonaturId] = useState<number | null>(null);
+  const [catatan, setCatatan] = useState('');
+  const [items, setItems] = useState<DraftItem[]>(() => [createDraftItem()]);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const loadOptions = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [donaturRes, barangRes] = await Promise.all([
+        api.get<Donatur[]>('/donatur'),
+        api.get<BarangLogistik[]>('/barang'),
+      ]);
+      setDonaturList(donaturRes.data);
+      setBarangList(barangRes.data);
+      setError(null);
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Gagal memuat data donatur dan barang.'));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadOptions();
+    }, [loadOptions])
+  );
+
+  const donaturOptions = useMemo<SelectOption[]>(
+    () =>
+      donaturList.map((donatur) => ({
+        value: donatur.id,
+        label: donatur.nama_donatur,
+        description: TIPE_LABEL[donatur.tipe] ?? donatur.tipe,
+      })),
+    [donaturList]
+  );
+
+  const barangOptions = useMemo<SelectOption[]>(
+    () =>
+      barangList.map((barang) => ({
+        value: barang.id,
+        label: `${barang.nama_barang} (${barang.satuan_dasar})`,
+        description: `Stok gudang: ${formatQuantity(barang.stok_gudang)} ${barang.satuan_dasar}`,
+      })),
+    [barangList]
+  );
+
+  const findBarang = (barangId: number | null) =>
+    barangId === null ? null : barangList.find((item) => item.id === barangId) ?? null;
+
+  const updateItem = (key: string, patch: Partial<DraftItem>) => {
+    setItems((current) =>
+      current.map((item) => (item.key === key ? { ...item, ...patch } : item))
+    );
+    if (formError) setFormError(null);
+  };
+
+  const addItem = () => {
+    setItems((current) => [...current, createDraftItem()]);
+  };
+
+  const removeItem = (key: string) => {
+    setItems((current) =>
+      current.length <= 1 ? current : current.filter((item) => item.key !== key)
+    );
+  };
+
+  const handleSubmit = async () => {
+    if (saving) return;
+
+    if (donaturId === null) {
+      setFormError('Pilih donatur atau instansi pengirim terlebih dahulu.');
+      return;
+    }
+    if (items.length === 0) {
+      setFormError('Tambahkan minimal satu barang masuk.');
+      return;
+    }
+
+    const parsedItems: { barang_id: number; qty: number; tgl_kedaluwarsa: null }[] = [];
+    const seenBarang = new Set<number>();
+
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index];
+      if (item.barangId === null) {
+        setFormError(`Pilih barang pada baris ${index + 1}.`);
+        return;
+      }
+      if (seenBarang.has(item.barangId)) {
+        setFormError('Barang yang sama tidak boleh dipilih lebih dari sekali.');
+        return;
+      }
+      const parsedQty = parseDecimalInput(item.qty, 2);
+      if (parsedQty.error || parsedQty.value === null || parsedQty.value <= 0) {
+        setFormError(`Jumlah barang pada baris ${index + 1} harus lebih dari 0.`);
+        return;
+      }
+      seenBarang.add(item.barangId);
+      parsedItems.push({
+        barang_id: item.barangId,
+        qty: parsedQty.value,
+        tgl_kedaluwarsa: null,
+      });
+    }
+
+    setSaving(true);
+    setFormError(null);
+
+    try {
+      const formData = new FormData();
+      formData.append('client_request_id', clientRequestId);
+      formData.append('donatur_id', String(donaturId));
+      formData.append('items', JSON.stringify(parsedItems));
+      if (catatan.trim()) {
+        formData.append('catatan', catatan.trim());
+      }
+
+      await api.post('/donasi-masuk', formData);
+
+      setClientRequestId(randomUUID());
+      setDonaturId(null);
+      setCatatan('');
+      setItems([createDraftItem()]);
+      setSaving(false);
+
+      Alert.alert(
+        'Donasi Tersimpan',
+        'Data donasi masuk berhasil dicatat dan stok gudang telah diperbarui.',
+        [{ text: 'Selesai' }]
+      );
+    } catch (err) {
+      setFormError(getApiErrorMessage(err, 'Gagal menyimpan donasi masuk.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const noMasterData = !loading && !error && (donaturList.length === 0 || barangList.length === 0);
+
+  return (
+    <View style={styles.screen}>
+      <BrandHeader subtitle={getHeaderSubtitle(user)} />
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled">
+        <BackLink />
+        <View style={styles.titleBlock}>
+          <Text style={styles.title}>Catat Donasi Masuk</Text>
+          <Text style={styles.subtitle}>
+            Rekam penerimaan barang donatur atau pintu logistik masuk gudang.
+          </Text>
+        </View>
+
+        {loading ? <LoadingState message="Memuat pilihan donatur dan barang..." /> : null}
+
+        {error ? <ErrorState message={error} onRetry={() => void loadOptions()} /> : null}
+
+        {noMasterData ? (
+          <EmptyState
+            icon="cube-outline"
+            title="Data Master Belum Lengkap"
+            message="Pastikan minimal satu donatur aktif dan satu barang logistik aktif tersedia di menu Master sebelum mencatat donasi."
+          />
+        ) : null}
+
+        {!loading && !error && !noMasterData ? (
+          <>
+            <View style={styles.formCard}>
+              <SelectField
+                label="Donatur / Instansi Pengirim"
+                placeholder="Pilih donatur"
+                value={donaturId}
+                options={donaturOptions}
+                onSelect={(value) => {
+                  setDonaturId(Number(value));
+                  if (formError) setFormError(null);
+                }}
+                searchable
+                modalTitle="Pilih Donatur"
+                searchPlaceholder="Cari nama donatur..."
+                emptyMessage="Belum ada donatur aktif."
+              />
+              <FormInput
+                label="Catatan (Opsional)"
+                value={catatan}
+                onChangeText={(value) => {
+                  setCatatan(value);
+                  if (formError) setFormError(null);
+                }}
+                placeholder="Contoh: donasi tahap kedua dari dapur umum"
+                multiline
+                editable={!saving}
+              />
+            </View>
+
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Daftar Barang Masuk</Text>
+              <Text style={styles.sectionCount}>{items.length} Item</Text>
+            </View>
+
+            <View style={styles.itemsList}>
+              {items.map((item, index) => {
+                const barang = findBarang(item.barangId);
+                return (
+                  <View key={item.key} style={styles.itemCard}>
+                    <View style={styles.itemHeader}>
+                      <Text style={styles.itemTitle}>Barang {index + 1}</Text>
+                      {items.length > 1 ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Hapus barang ${index + 1}`}
+                          disabled={saving}
+                          onPress={() => removeItem(item.key)}
+                          style={({ pressed }) => [
+                            styles.removeButton,
+                            pressed && styles.pressed,
+                          ]}>
+                          <Ionicons name="trash-outline" size={18} color={Colors.danger} />
+                          <Text style={styles.removeText}>Hapus</Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+
+                    <SelectField
+                      label="Nama Barang"
+                      placeholder="Pilih barang"
+                      value={item.barangId}
+                      options={barangOptions}
+                      onSelect={(value) => updateItem(item.key, { barangId: Number(value) })}
+                      searchable
+                      modalTitle={`Pilih Barang #${index + 1}`}
+                      searchPlaceholder="Cari nama barang..."
+                      emptyMessage="Belum ada barang aktif."
+                      disabled={saving}
+                    />
+
+                    <FormInput
+                      label={`Jumlah (${barang?.satuan_dasar ?? 'satuan dasar'})`}
+                      value={item.qty}
+                      onChangeText={(value) => updateItem(item.key, { qty: value })}
+                      placeholder="0"
+                      keyboardType="decimal-pad"
+                      editable={!saving}
+                      helper={
+                        barang
+                          ? `Masukkan kuantitas dalam satuan dasar ${barang.satuan_dasar}.`
+                          : 'Pilih barang untuk melihat satuan dasar.'
+                      }
+                    />
+                  </View>
+                );
+              })}
+            </View>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Tambah Barang"
+              disabled={saving}
+              onPress={addItem}
+              style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}>
+              <Ionicons name="add-circle-outline" size={20} color={Colors.primary} />
+              <Text style={styles.addButtonText}>Tambah Barang</Text>
+            </Pressable>
+
+            {formError ? (
+              <View style={styles.errorBox} accessibilityLiveRegion="polite">
+                <Ionicons name="alert-circle-outline" size={18} color={Colors.onDangerContainer} />
+                <Text style={styles.errorText}>{formError}</Text>
+              </View>
+            ) : null}
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Simpan Donasi Masuk"
+              disabled={saving}
+              onPress={() => void handleSubmit()}
+              style={({ pressed }) => [
+                styles.submitButton,
+                pressed && styles.pressed,
+                saving && styles.disabled,
+              ]}>
+              {saving ? (
+                <ActivityIndicator size="small" color={Colors.onPrimary} />
+              ) : (
+                <>
+                  <Ionicons name="checkmark-circle-outline" size={20} color={Colors.onPrimary} />
+                  <Text style={styles.submitText}>Simpan Donasi Masuk</Text>
+                </>
+              )}
+            </Pressable>
+          </>
+        ) : null}
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: Colors.background,
+  },
+  content: {
+    padding: Spacing.pageMargin,
+    gap: Spacing.md,
+    paddingBottom: Spacing.section,
+  },
+  titleBlock: {
+    gap: 4,
+  },
+  title: {
+    fontSize: 28,
+    fontWeight: '700',
+    color: Colors.text,
+    letterSpacing: -0.25,
+  },
+  subtitle: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: Colors.textSecondary,
+  },
+  formCard: {
+    gap: Spacing.md,
+    padding: Spacing.lg,
+    borderRadius: Radius.xl,
+    borderWidth: 1,
+    borderColor: Colors.outlineVariant,
+    backgroundColor: Colors.surface,
+  },
+  sectionHeader: {
+    marginTop: Spacing.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  sectionTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Colors.text,
+  },
+  sectionCount: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+    fontVariant: ['tabular-nums'],
+  },
+  itemsList: {
+    gap: Spacing.md,
+  },
+  itemCard: {
+    gap: Spacing.md,
+    padding: Spacing.lg,
+    borderRadius: Radius.xl,
+    borderWidth: 1,
+    borderColor: Colors.outlineVariant,
+    backgroundColor: Colors.surface,
+  },
+  itemHeader: {
+    minHeight: 32,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  itemTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: Colors.text,
+  },
+  removeButton: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    paddingHorizontal: Spacing.sm,
+  },
+  removeText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.danger,
+  },
+  addButton: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: Colors.primary,
+    backgroundColor: Colors.surface,
+  },
+  addButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.primary,
+  },
+  errorBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+    borderRadius: Radius.md,
+    backgroundColor: Colors.dangerContainer,
+  },
+  errorText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 18,
+    color: Colors.onDangerContainer,
+  },
+  submitButton: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    borderRadius: Radius.lg,
+    backgroundColor: Colors.primary,
+  },
+  submitText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.onPrimary,
+  },
+  pressed: {
+    opacity: 0.85,
+  },
+  disabled: {
+    opacity: 0.6,
+  },
+});

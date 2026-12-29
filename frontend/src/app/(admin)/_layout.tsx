@@ -10,6 +10,15 @@ export default function AdminLayout() {
         { name: 'laporan', label: 'Laporan', icon: 'bar-chart-outline', iconFocused: 'bar-chart' },
         { name: 'profil-admin', label: 'Profil', icon: 'person-outline', iconFocused: 'person' },
       ]}
+      hiddenScreens={[
+        'create-donasi',
+        'penyesuaian-stok',
+        'master-kategori',
+        'master-barang',
+        'master-donatur',
+        'master-posko',
+        'master-user',
+      ]}
     />
   );
 }
