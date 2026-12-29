@@ -431,6 +431,9 @@ def laporan_distribusi(
         )
     ).all()
 
+    status_by_pengiriman_id = {
+        p.id: p.status for p in pengiriman_list
+    }
     items_map: dict[int, list[DistribusiItemOut]] = {
         pengiriman_id: [] for pengiriman_id in pengiriman_ids
     }
@@ -463,6 +466,8 @@ def laporan_distribusi(
                 "total_kirim": _ZERO,
                 "total_diterima": _ZERO,
                 "total_selisih": _ZERO,
+                "total_dalam_perjalanan": _ZERO,
+                "total_retur": _ZERO,
             },
         )
         agg["total_kirim"] = agg["total_kirim"] + qty_kirim
@@ -471,6 +476,15 @@ def laporan_distribusi(
             agg["total_selisih"] = (
                 agg["total_selisih"] + (qty_kirim - qty_diterima)
             )
+        pengiriman_status = status_by_pengiriman_id.get(
+            detail.pengiriman_id
+        )
+        if pengiriman_status == "dalam_perjalanan":
+            agg["total_dalam_perjalanan"] = (
+                agg["total_dalam_perjalanan"] + qty_kirim
+            )
+        elif pengiriman_status == "gagal_retur":
+            agg["total_retur"] = agg["total_retur"] + qty_kirim
 
     rincian_barang = [
         DistribusiBarangOut(
@@ -480,6 +494,10 @@ def laporan_distribusi(
             total_qty_kirim=_to_float(agg["total_kirim"]),
             total_qty_diterima=_to_float(agg["total_diterima"]),
             total_selisih=_to_float(agg["total_selisih"]),
+            total_qty_dalam_perjalanan=_to_float(
+                agg["total_dalam_perjalanan"]
+            ),
+            total_qty_retur=_to_float(agg["total_retur"]),
         )
         for _, agg in sorted(barang_agg.items(), key=lambda pair: pair[0])
     ]
@@ -517,15 +535,27 @@ def laporan_distribusi(
 def laporan_evaluasi_dss(
     db: Annotated[Session, Depends(get_db)],
     _: Annotated[User, Depends(require_admin)],
+    start_date: date | None = None,
+    end_date: date | None = None,
+    limit: Annotated[int | None, Query(ge=1, le=500)] = None,
 ) -> EvaluasiDssOut:
-    rows = db.execute(
+    start_utc, end_exclusive_utc = _wib_date_bounds(start_date, end_date)
+
+    stmt = (
         select(AiAllocationLog, Posko.nama_posko, Pengiriman.kode_trx)
         .join(Posko, Posko.id == AiAllocationLog.posko_id)
         .outerjoin(
             Pengiriman,
             Pengiriman.id == AiAllocationLog.pengiriman_id,
         )
-        .order_by(
+    )
+    if start_utc is not None:
+        stmt = stmt.where(AiAllocationLog.created_at >= start_utc)
+    if end_exclusive_utc is not None:
+        stmt = stmt.where(AiAllocationLog.created_at < end_exclusive_utc)
+
+    rows = db.execute(
+        stmt.order_by(
             AiAllocationLog.created_at.desc(),
             AiAllocationLog.id.desc(),
         )
@@ -570,6 +600,7 @@ def laporan_evaluasi_dss(
         )
     )
 
+    riwayat_rows = rows[:limit] if limit is not None else rows
     riwayat = [
         EvaluasiDssRiwayatOut(
             id=log.id,
@@ -584,7 +615,7 @@ def laporan_evaluasi_dss(
             alasan_override=log.alasan_override,
             created_at=log.created_at,
         )
-        for log, nama_posko, kode_trx in rows
+        for log, nama_posko, kode_trx in riwayat_rows
     ]
 
     return EvaluasiDssOut(

@@ -90,6 +90,8 @@ class DistribusiBarangOut(BaseModel):
     total_qty_kirim: float
     total_qty_diterima: float
     total_selisih: float
+    total_qty_dalam_perjalanan: float
+    total_qty_retur: float
 
 
 class DistribusiItemOut(BaseModel):

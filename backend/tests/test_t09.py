@@ -481,6 +481,8 @@ def test_laporan_distribusi_period_wib_and_summary(client, db, base_data):
             "total_qty_kirim": 10.0,
             "total_qty_diterima": 10.0,
             "total_selisih": 0.0,
+            "total_qty_dalam_perjalanan": 0.0,
+            "total_qty_retur": 0.0,
         }
     ]
 
@@ -517,6 +519,8 @@ def test_laporan_distribusi_period_wib_and_summary(client, db, base_data):
             "total_qty_kirim": 25.0,
             "total_qty_diterima": 0.0,
             "total_selisih": 0.0,
+            "total_qty_dalam_perjalanan": 20.0,
+            "total_qty_retur": 5.0,
         }
     ]
 
@@ -561,7 +565,8 @@ def test_laporan_evaluasi_dss_statistics(client, db, base_data):
             rekomendasi_json={"peringkat": []},
             is_override=False,
             alasan_override=None,
-            created_at=datetime(2026, 12, 29, 1, 0, 0),
+            # 2026-12-28 16:59:59 UTC == 2026-12-28 23:59:59 WIB
+            created_at=datetime(2026, 12, 28, 16, 59, 59),
         ),
         AiAllocationLog(
             posko_id=posko1.id,
@@ -627,3 +632,55 @@ def test_laporan_evaluasi_dss_statistics(client, db, base_data):
     assert linked["nama_posko"] == "Posko Test"
     assert linked["skor_urgensi"] == 50.0
     assert linked["rincian_bobot_json"] == {"s_okupansi": 50.0}
+
+    day_28 = client.get(
+        f"{API}/laporan/evaluasi-dss",
+        headers=headers,
+        params={"start_date": "2026-12-28", "end_date": "2026-12-28"},
+    )
+    assert day_28.status_code == 200, day_28.text
+    body_28 = day_28.json()
+    assert body_28["total_keputusan"] == 1
+    assert body_28["jumlah_diikuti"] == 1
+    assert body_28["jumlah_override"] == 0
+    assert body_28["persentase_diikuti"] == 100.0
+    assert len(body_28["riwayat"]) == 1
+    assert body_28["riwayat"][0]["kode_trx"] == "TRX-20261229-00010"
+
+    day_29 = client.get(
+        f"{API}/laporan/evaluasi-dss",
+        headers=headers,
+        params={"start_date": "2026-12-29", "end_date": "2026-12-29"},
+    )
+    assert day_29.status_code == 200, day_29.text
+    body_29 = day_29.json()
+    assert body_29["total_keputusan"] == 3
+    assert body_29["jumlah_diikuti"] == 1
+    assert body_29["jumlah_override"] == 2
+    assert body_29["persentase_diikuti"] == 33.33
+    assert body_29["persentase_override"] == 66.67
+
+    limited = client.get(
+        f"{API}/laporan/evaluasi-dss",
+        headers=headers,
+        params={"limit": 2},
+    )
+    assert limited.status_code == 200, limited.text
+    limited_body = limited.json()
+    # Limit only trims riwayat; aggregate statistics still use all rows.
+    assert limited_body["total_keputusan"] == 4
+    assert len(limited_body["riwayat"]) == 2
+
+    invalid_limit = client.get(
+        f"{API}/laporan/evaluasi-dss",
+        headers=headers,
+        params={"limit": 0},
+    )
+    assert invalid_limit.status_code == 422
+
+    invalid_range = client.get(
+        f"{API}/laporan/evaluasi-dss",
+        headers=headers,
+        params={"start_date": "2026-12-30", "end_date": "2026-12-29"},
+    )
+    assert invalid_range.status_code == 422
