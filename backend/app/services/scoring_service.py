@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 import math
@@ -36,6 +36,9 @@ class PoskoScoreResult:
     rincian_bobot: dict[str, float | int | None]
     jarak_km: float | None = None
     has_deficit: bool = False
+    rincian_defisit: list[dict[str, float | int | str | None]] = field(
+        default_factory=list
+    )
 
 
 def _round2(value: Decimal) -> Decimal:
@@ -103,12 +106,13 @@ def _compute_s_defisit(
     pokok_items: Sequence[BarangLogistik],
     stok_by_barang: dict[int, Decimal],
     transit_by_barang: dict[int, Decimal],
-) -> tuple[Decimal, bool]:
+) -> tuple[Decimal, bool, list[dict[str, float | int | str | None]]]:
     if jml_pengungsi <= 0 or not pokok_items:
-        return _ZERO, False
+        return _ZERO, False, []
 
     pengungsi = Decimal(jml_pengungsi)
     deficits: list[Decimal] = []
+    rincian: list[dict[str, float | int | str | None]] = []
     has_deficit = False
 
     for barang in pokok_items:
@@ -124,11 +128,27 @@ def _compute_s_defisit(
         deficit_ratio = max(_ZERO, _ONE - (tersedia / target))
         if deficit_ratio > 0:
             has_deficit = True
-        deficits.append(deficit_ratio * _HUNDRED)
+        persen_defisit = deficit_ratio * _HUNDRED
+        deficits.append(persen_defisit)
+        rincian.append(
+            {
+                "barang_id": barang.id,
+                "nama_barang": barang.nama_barang,
+                "satuan_dasar": barang.satuan_dasar,
+                "jenis_kebutuhan": barang.jenis_kebutuhan,
+                "target": float(_round2(target)),
+                "tersedia": float(_round2(tersedia)),
+                "defisit_persen": float(_round2(persen_defisit)),
+            }
+        )
 
     if not deficits:
-        return _ZERO, False
-    return sum(deficits, _ZERO) / Decimal(len(deficits)), has_deficit
+        return _ZERO, False, rincian
+    return (
+        sum(deficits, _ZERO) / Decimal(len(deficits)),
+        has_deficit,
+        rincian,
+    )
 
 
 def calculate_posko_scores(
@@ -228,7 +248,7 @@ def calculate_posko_scores(
         s_okupansi = _compute_s_okupansi(
             posko.jml_pengungsi, posko.kapasitas_jiwa
         )
-        s_defisit, has_deficit = _compute_s_defisit(
+        s_defisit, has_deficit, rincian_defisit = _compute_s_defisit(
             posko.jml_pengungsi,
             pokok_items,
             stok_map.get(posko.id, {}),
@@ -265,6 +285,7 @@ def calculate_posko_scores(
             tgl_kirim_terakhir=tgl_terakhir,
             jarak_km=jarak_km,
             has_deficit=has_deficit,
+            rincian_defisit=rincian_defisit,
             rincian_bobot={
                 "s_okupansi": float(_round2(s_okupansi)),
                 "s_defisit": float(_round2(s_defisit)),

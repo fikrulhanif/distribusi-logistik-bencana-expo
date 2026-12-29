@@ -218,3 +218,76 @@ class KeputusanPermintaanIn(BaseModel):
         else:
             self.alasan_tolak = None
         return self
+
+
+class PengirimanItemIn(BaseModel):
+    barang_id: int = Field(gt=0)
+    qty_kirim: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+
+
+class PengirimanCreate(BaseModel):
+    client_request_id: str
+    posko_id: int = Field(gt=0)
+    relawan_id: int = Field(gt=0)
+    permintaan_id: int | None = Field(default=None, gt=0)
+    alasan_override: str | None = None
+    items: list[PengirimanItemIn] = Field(min_length=1)
+
+    @field_validator("alasan_override")
+    @classmethod
+    def validate_alasan_override(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
+    @field_validator("items")
+    @classmethod
+    def validate_unique_barang(
+        cls, items: list[PengirimanItemIn]
+    ) -> list[PengirimanItemIn]:
+        seen: set[int] = set()
+        for item in items:
+            if item.barang_id in seen:
+                raise ValueError(
+                    f"barang_id duplikat pada items: {item.barang_id}"
+                )
+            seen.add(item.barang_id)
+        return items
+
+
+class DetailPengirimanOut(BaseModel):
+    id: int
+    barang_id: int
+    nama_barang: str
+    satuan_dasar: str
+    qty_kirim: float
+    qty_diterima: float | None
+    kondisi: str
+
+
+class PengirimanOut(BaseModel):
+    id: int
+    client_request_id: str
+    kode_trx: str | None
+    permintaan_id: int | None
+    posko_id: int
+    nama_posko: str
+    admin_id: int
+    relawan_id: int
+    status: str
+    is_override: bool
+    alasan_override: str | None
+    tgl_kirim: UtcDatetime
+    tgl_tiba: UtcDatetime | None
+    dilaporkan_gagal_at: UtcDatetime | None
+    alasan_retur: str | None
+    tgl_retur: UtcDatetime | None
+    retur_oleh: int | None
+    qr_used_at: UtcDatetime | None
+    metode_verifikasi: str | None
+    diterima_oleh: int | None
+    lat_terima: float | None
+    lng_terima: float | None
+    catatan_selisih: str | None
+    items: list[DetailPengirimanOut]
