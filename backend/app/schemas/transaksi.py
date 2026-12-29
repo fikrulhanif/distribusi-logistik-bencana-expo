@@ -290,4 +290,44 @@ class PengirimanOut(BaseModel):
     lat_terima: float | None
     lng_terima: float | None
     catatan_selisih: str | None
+    foto_bukti: str | None = None
+    foto_bukti_url: str | None = None
     items: list[DetailPengirimanOut]
+
+
+class KodePengirimanOut(BaseModel):
+    pengiriman_id: int
+    kode_trx: str | None
+    qr_token: str
+    pin_verifikasi: str
+    qr_used_at: UtcDatetime | None
+
+
+class LaporGagalIn(BaseModel):
+    alasan_retur: str = Field(min_length=1)
+
+    @field_validator("alasan_retur")
+    @classmethod
+    def validate_alasan_retur(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("alasan_retur wajib diisi")
+        return value
+
+
+class ReturPengirimanIn(BaseModel):
+    alasan_retur: str = Field(min_length=1)
+
+    @field_validator("alasan_retur")
+    @classmethod
+    def validate_alasan_retur(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("alasan_retur wajib diisi")
+        return value
+
+
+class KonfirmasiItemIn(BaseModel):
+    barang_id: int = Field(gt=0)
+    qty_diterima: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    kondisi: Literal["baik", "rusak_sebagian", "kurang"] = "baik"

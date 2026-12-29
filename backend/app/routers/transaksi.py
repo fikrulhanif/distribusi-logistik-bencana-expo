@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import secrets
 from typing import Annotated, Literal
@@ -52,8 +52,11 @@ from app.schemas.transaksi import (
     DonasiItemOut,
     DonasiMasukOut,
     KeputusanPermintaanIn,
+    KodePengirimanOut,
+    KonfirmasiItemIn,
     LaporanKondisiIn,
     LaporanKondisiOut,
+    LaporGagalIn,
     PenyesuaianStokIn,
     PenyesuaianStokOut,
     PengirimanCreate,
@@ -62,6 +65,7 @@ from app.schemas.transaksi import (
     PermintaanItemIn,
     PermintaanPoskoCreate,
     PermintaanPoskoOut,
+    ReturPengirimanIn,
 )
 from app.services.file_service import (
     UploadTooLargeError,
@@ -78,8 +82,10 @@ from app.services.scoring_service import (
 from app.services.stock_service import (
     InsufficientStockError,
     StockError,
+    konfirmasi_stok_terima,
     lock_barang_rows,
     potong_stok_pengiriman,
+    retur_stok_pengiriman,
     sesuaikan_stok,
     set_stok_posko,
     tambah_stok_masuk,
@@ -90,6 +96,7 @@ WIB = ZoneInfo("Asia/Jakarta")
 router = APIRouter()
 
 _DONASI_ITEMS_ADAPTER = TypeAdapter(list[DonasiItemIn])
+_KONFIRMASI_ITEMS_ADAPTER = TypeAdapter(list[KonfirmasiItemIn])
 
 
 def _parse_client_request_id(value: str) -> str:
@@ -140,6 +147,47 @@ def _validate_foto_nota(foto_nota: UploadFile | None) -> ValidatedImage | None:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         )
+
+
+def _validate_foto_bukti(foto_bukti: UploadFile) -> ValidatedImage:
+    try:
+        return read_upload_file(
+            foto_bukti, max_size_mb=settings.MAX_UPLOAD_SIZE_MB
+        )
+    except UploadTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc))
+    except UploadValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        )
+
+
+def _parse_items_diterima(raw_items: str) -> list[KonfirmasiItemIn]:
+    try:
+        items = _KONFIRMASI_ITEMS_ADAPTER.validate_json(raw_items)
+    except ValidationError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Format items_diterima tidak valid",
+        )
+    if not items:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="items_diterima minimal berisi 1 barang",
+        )
+    seen: set[int] = set()
+    for item in items:
+        if item.barang_id in seen:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    "barang_id duplikat pada items_diterima: "
+                    f"{item.barang_id}"
+                ),
+            )
+        seen.add(item.barang_id)
+    return sorted(items, key=lambda item: item.barang_id)
 
 
 def _build_donasi_request_hash(
@@ -958,56 +1006,37 @@ def _find_existing_pengiriman(
     )
 
 
-def _build_pengiriman_out(
-    db: Session, pengiriman: Pengiriman
-) -> PengirimanOut:
-    nama_posko = db.scalar(
-        select(Posko.nama_posko).where(Posko.id == pengiriman.posko_id)
-    )
+def _build_pengiriman_list_out(
+    db: Session,
+    pengiriman_list: list[Pengiriman],
+    *,
+    include_foto_url: bool = False,
+    file_url_user_id: int | None = None,
+) -> list[PengirimanOut]:
+    if not pengiriman_list:
+        return []
+
+    pengiriman_ids = [pengiriman.id for pengiriman in pengiriman_list]
+    posko_ids = {pengiriman.posko_id for pengiriman in pengiriman_list}
+    posko_rows = db.execute(
+        select(Posko.id, Posko.nama_posko).where(Posko.id.in_(posko_ids))
+    ).all()
+    nama_posko_map = {posko_id: nama for posko_id, nama in posko_rows}
+
     item_rows = db.execute(
         select(DetailPengiriman, BarangLogistik)
         .join(BarangLogistik, BarangLogistik.id == DetailPengiriman.barang_id)
-        .where(DetailPengiriman.pengiriman_id == pengiriman.id)
-        .order_by(DetailPengiriman.barang_id.asc())
+        .where(DetailPengiriman.pengiriman_id.in_(pengiriman_ids))
+        .order_by(
+            DetailPengiriman.pengiriman_id.asc(),
+            DetailPengiriman.barang_id.asc(),
+        )
     ).all()
-    allocation = db.scalar(
-        select(AiAllocationLog)
-        .where(AiAllocationLog.pengiriman_id == pengiriman.id)
-        .order_by(AiAllocationLog.id.desc())
-    )
-    return PengirimanOut(
-        id=pengiriman.id,
-        client_request_id=pengiriman.client_request_id,
-        kode_trx=pengiriman.kode_trx,
-        permintaan_id=pengiriman.permintaan_id,
-        posko_id=pengiriman.posko_id,
-        nama_posko=nama_posko or "",
-        admin_id=pengiriman.admin_id,
-        relawan_id=pengiriman.relawan_id,
-        status=pengiriman.status,
-        is_override=bool(allocation.is_override) if allocation else False,
-        alasan_override=allocation.alasan_override if allocation else None,
-        tgl_kirim=pengiriman.tgl_kirim,
-        tgl_tiba=pengiriman.tgl_tiba,
-        dilaporkan_gagal_at=pengiriman.dilaporkan_gagal_at,
-        alasan_retur=pengiriman.alasan_retur,
-        tgl_retur=pengiriman.tgl_retur,
-        retur_oleh=pengiriman.retur_oleh,
-        qr_used_at=pengiriman.qr_used_at,
-        metode_verifikasi=pengiriman.metode_verifikasi,
-        diterima_oleh=pengiriman.diterima_oleh,
-        lat_terima=(
-            float(pengiriman.lat_terima)
-            if pengiriman.lat_terima is not None
-            else None
-        ),
-        lng_terima=(
-            float(pengiriman.lng_terima)
-            if pengiriman.lng_terima is not None
-            else None
-        ),
-        catatan_selisih=pengiriman.catatan_selisih,
-        items=[
+    items_map: dict[int, list[DetailPengirimanOut]] = {
+        pengiriman_id: [] for pengiriman_id in pengiriman_ids
+    }
+    for detail, barang in item_rows:
+        items_map[detail.pengiriman_id].append(
             DetailPengirimanOut(
                 id=detail.id,
                 barang_id=detail.barang_id,
@@ -1021,9 +1050,83 @@ def _build_pengiriman_out(
                 ),
                 kondisi=detail.kondisi,
             )
-            for detail, barang in item_rows
-        ],
-    )
+        )
+
+    allocation_rows = db.scalars(
+        select(AiAllocationLog)
+        .where(AiAllocationLog.pengiriman_id.in_(pengiriman_ids))
+        .order_by(AiAllocationLog.id.asc())
+    ).all()
+    allocation_map = {
+        allocation.pengiriman_id: allocation for allocation in allocation_rows
+    }
+
+    result: list[PengirimanOut] = []
+    for pengiriman in pengiriman_list:
+        allocation = allocation_map.get(pengiriman.id)
+        foto_bukti_url = (
+            build_file_url(pengiriman.foto_bukti, user_id=file_url_user_id)
+            if include_foto_url and pengiriman.foto_bukti
+            else None
+        )
+        result.append(
+            PengirimanOut(
+                id=pengiriman.id,
+                client_request_id=pengiriman.client_request_id,
+                kode_trx=pengiriman.kode_trx,
+                permintaan_id=pengiriman.permintaan_id,
+                posko_id=pengiriman.posko_id,
+                nama_posko=nama_posko_map.get(pengiriman.posko_id, ""),
+                admin_id=pengiriman.admin_id,
+                relawan_id=pengiriman.relawan_id,
+                status=pengiriman.status,
+                is_override=(
+                    bool(allocation.is_override) if allocation else False
+                ),
+                alasan_override=(
+                    allocation.alasan_override if allocation else None
+                ),
+                tgl_kirim=pengiriman.tgl_kirim,
+                tgl_tiba=pengiriman.tgl_tiba,
+                dilaporkan_gagal_at=pengiriman.dilaporkan_gagal_at,
+                alasan_retur=pengiriman.alasan_retur,
+                tgl_retur=pengiriman.tgl_retur,
+                retur_oleh=pengiriman.retur_oleh,
+                qr_used_at=pengiriman.qr_used_at,
+                metode_verifikasi=pengiriman.metode_verifikasi,
+                diterima_oleh=pengiriman.diterima_oleh,
+                lat_terima=(
+                    float(pengiriman.lat_terima)
+                    if pengiriman.lat_terima is not None
+                    else None
+                ),
+                lng_terima=(
+                    float(pengiriman.lng_terima)
+                    if pengiriman.lng_terima is not None
+                    else None
+                ),
+                catatan_selisih=pengiriman.catatan_selisih,
+                foto_bukti=pengiriman.foto_bukti,
+                foto_bukti_url=foto_bukti_url,
+                items=items_map[pengiriman.id],
+            )
+        )
+    return result
+
+
+def _build_pengiriman_out(
+    db: Session,
+    pengiriman: Pengiriman,
+    *,
+    include_foto_url: bool = False,
+    file_url_user_id: int | None = None,
+) -> PengirimanOut:
+    return _build_pengiriman_list_out(
+        db,
+        [pengiriman],
+        include_foto_url=include_foto_url,
+        file_url_user_id=file_url_user_id,
+    )[0]
 
 
 def _reuse_existing_pengiriman(
@@ -1363,6 +1466,601 @@ def create_pengiriman(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         )
+    except StockError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        )
+    except Exception:
+        db.rollback()
+        raise
+
+
+# ---------------------------------------------------------------------------
+# Monitoring, Kode, Lapor Gagal, Konfirmasi & Retur Pengiriman
+# ---------------------------------------------------------------------------
+def _ensure_pengiriman_access(
+    current_user: User, pengiriman: Pengiriman
+) -> None:
+    if current_user.role == "admin":
+        return
+    if (
+        current_user.role == "relawan"
+        and current_user.id == pengiriman.relawan_id
+    ):
+        return
+    if (
+        current_user.role == "posko"
+        and current_user.posko_id == pengiriman.posko_id
+    ):
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Anda tidak memiliki akses ke pengiriman ini",
+    )
+
+
+def _recalculate_permintaan_status(
+    db: Session, permintaan: PermintaanPosko
+) -> None:
+    db.flush()
+    if permintaan.status == "ditolak":
+        return
+
+    minta_rows = db.execute(
+        select(
+            DetailPermintaanPosko.barang_id,
+            DetailPermintaanPosko.qty_minta,
+        ).where(DetailPermintaanPosko.permintaan_id == permintaan.id)
+    ).all()
+    if not minta_rows:
+        return
+
+    delivered_rows = db.execute(
+        select(
+            DetailPengiriman.barang_id,
+            func.coalesce(func.sum(DetailPengiriman.qty_diterima), 0),
+        )
+        .join(Pengiriman, Pengiriman.id == DetailPengiriman.pengiriman_id)
+        .where(
+            Pengiriman.permintaan_id == permintaan.id,
+            Pengiriman.status.in_(("terkirim_utuh", "terkirim_sebagian")),
+            DetailPengiriman.qty_diterima.is_not(None),
+        )
+        .group_by(DetailPengiriman.barang_id)
+    ).all()
+    delivered_map = {
+        barang_id: Decimal(str(total))
+        for barang_id, total in delivered_rows
+    }
+
+    if all(
+        delivered_map.get(barang_id, Decimal("0"))
+        >= Decimal(str(qty_minta))
+        for barang_id, qty_minta in minta_rows
+    ):
+        permintaan.status = "selesai"
+    elif any(
+        delivered_map.get(barang_id, Decimal("0")) > 0
+        for barang_id, _ in minta_rows
+    ):
+        permintaan.status = "diproses_sebagian"
+    else:
+        permintaan.status = "disetujui"
+    db.flush()
+
+
+@router.get(
+    "/pengiriman",
+    response_model=list[PengirimanOut],
+    tags=["Transaksi"],
+)
+def list_pengiriman(
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[
+        User, Depends(require_roles("admin", "posko", "relawan"))
+    ],
+    status_filter: Literal[
+        "dalam_perjalanan",
+        "terkirim_utuh",
+        "terkirim_sebagian",
+        "gagal_retur",
+    ]
+    | None = Query(default=None, alias="status"),
+) -> list[PengirimanOut]:
+    stmt = select(Pengiriman)
+    if current_user.role == "relawan":
+        stmt = stmt.where(Pengiriman.relawan_id == current_user.id)
+    elif current_user.role == "posko":
+        if current_user.posko_id is None:
+            return []
+        stmt = stmt.where(Pengiriman.posko_id == current_user.posko_id)
+
+    if status_filter is not None:
+        stmt = stmt.where(Pengiriman.status == status_filter)
+
+    stmt = stmt.order_by(
+        Pengiriman.tgl_kirim.desc(), Pengiriman.id.desc()
+    )
+    rows = list(db.scalars(stmt).all())
+    return _build_pengiriman_list_out(db, rows)
+
+
+@router.get(
+    "/pengiriman/{pengiriman_id}",
+    response_model=PengirimanOut,
+    tags=["Transaksi"],
+)
+def get_pengiriman(
+    pengiriman_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[
+        User, Depends(require_roles("admin", "posko", "relawan"))
+    ],
+) -> PengirimanOut:
+    pengiriman = db.get(Pengiriman, pengiriman_id)
+    if pengiriman is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Pengiriman tidak ditemukan",
+        )
+    _ensure_pengiriman_access(current_user, pengiriman)
+    return _build_pengiriman_out(
+        db,
+        pengiriman,
+        include_foto_url=True,
+        file_url_user_id=current_user.id,
+    )
+
+
+@router.get(
+    "/pengiriman/{pengiriman_id}/kode",
+    response_model=KodePengirimanOut,
+    tags=["Transaksi"],
+)
+def get_kode_pengiriman(
+    pengiriman_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_roles("admin", "posko"))],
+) -> KodePengirimanOut:
+    pengiriman = db.get(Pengiriman, pengiriman_id)
+    if pengiriman is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Pengiriman tidak ditemukan",
+        )
+    if current_user.role == "posko" and (
+        current_user.posko_id != pengiriman.posko_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Anda tidak memiliki akses ke kode pengiriman ini",
+        )
+
+    if current_user.role == "admin":
+        try:
+            pengiriman.pin_dibuka_admin_at = utcnow()
+            db.commit()
+            db.refresh(pengiriman)
+        except Exception:
+            db.rollback()
+            raise
+
+    return KodePengirimanOut(
+        pengiriman_id=pengiriman.id,
+        kode_trx=pengiriman.kode_trx,
+        qr_token=pengiriman.qr_token,
+        pin_verifikasi=pengiriman.pin_verifikasi,
+        qr_used_at=pengiriman.qr_used_at,
+    )
+
+
+@router.post(
+    "/pengiriman/{pengiriman_id}/lapor-gagal",
+    response_model=PengirimanOut,
+    tags=["Transaksi"],
+)
+def lapor_gagal_pengiriman(
+    pengiriman_id: int,
+    payload: LaporGagalIn,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_roles("relawan"))],
+) -> PengirimanOut:
+    try:
+        pengiriman = db.scalar(
+            select(Pengiriman)
+            .where(Pengiriman.id == pengiriman_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if pengiriman is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Pengiriman tidak ditemukan",
+            )
+        if pengiriman.relawan_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Anda tidak memiliki akses ke pengiriman ini",
+            )
+        if pengiriman.status != "dalam_perjalanan":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Pengiriman sudah berstatus final",
+            )
+
+        pengiriman.alasan_retur = payload.alasan_retur
+        pengiriman.dilaporkan_gagal_at = utcnow()
+        db.commit()
+        db.refresh(pengiriman)
+        return _build_pengiriman_out(
+            db,
+            pengiriman,
+            include_foto_url=True,
+            file_url_user_id=current_user.id,
+        )
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.patch(
+    "/pengiriman/{pengiriman_id}/konfirmasi",
+    response_model=PengirimanOut,
+    tags=["Transaksi"],
+)
+def konfirmasi_pengiriman(
+    pengiriman_id: int,
+    verifikasi_kode: Annotated[str, Form()],
+    lat_terima: Annotated[float, Form(ge=-90, le=90)],
+    lng_terima: Annotated[float, Form(ge=-180, le=180)],
+    items_diterima: Annotated[str, Form()],
+    foto_bukti: Annotated[UploadFile, File()],
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_roles("relawan"))],
+    catatan_selisih: Annotated[str | None, Form()] = None,
+) -> PengirimanOut:
+    kode = verifikasi_kode.strip()
+    if not kode:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="verifikasi_kode wajib diisi",
+        )
+    catatan_clean = (
+        catatan_selisih.strip() if catatan_selisih is not None else None
+    )
+    if catatan_clean == "":
+        catatan_clean = None
+
+    parsed_items = _parse_items_diterima(items_diterima)
+    validated_foto = _validate_foto_bukti(foto_bukti)
+
+    saved_filename: str | None = None
+    try:
+        # Pre-read non-locking untuk mengetahui permintaan_id.
+        pre_row = db.execute(
+            select(
+                Pengiriman.permintaan_id,
+                Pengiriman.relawan_id,
+            ).where(Pengiriman.id == pengiriman_id)
+        ).first()
+        if pre_row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Pengiriman tidak ditemukan",
+            )
+        if pre_row.relawan_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Anda tidak memiliki akses ke pengiriman ini",
+            )
+        permintaan_id = pre_row.permintaan_id
+
+        # Lock order: permintaan_posko -> pengiriman -> barang_logistik id ASC.
+        permintaan = None
+        if permintaan_id is not None:
+            permintaan = db.scalar(
+                select(PermintaanPosko)
+                .where(PermintaanPosko.id == permintaan_id)
+                .with_for_update()
+            )
+            if permintaan is None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Permintaan terkait pengiriman tidak ditemukan",
+                )
+
+        pengiriman = db.scalar(
+            select(Pengiriman)
+            .where(Pengiriman.id == pengiriman_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if pengiriman is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Pengiriman tidak ditemukan",
+            )
+        if pengiriman.permintaan_id != permintaan_id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Data permintaan pengiriman berubah, silakan coba lagi",
+            )
+        if pengiriman.relawan_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Anda tidak memiliki akses ke pengiriman ini",
+            )
+        if pengiriman.status != "dalam_perjalanan":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Pengiriman sudah berstatus final",
+            )
+
+        detail_rows = list(
+            db.scalars(
+                select(DetailPengiriman)
+                .where(DetailPengiriman.pengiriman_id == pengiriman_id)
+                .order_by(DetailPengiriman.barang_id.asc())
+            ).all()
+        )
+        if not detail_rows:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Detail pengiriman tidak ditemukan",
+            )
+        barang_ids = [detail.barang_id for detail in detail_rows]
+        barang_map = lock_barang_rows(db, barang_ids)
+        for barang_id in barang_ids:
+            if barang_id not in barang_map:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Barang {barang_id} pada pengiriman tidak ditemukan",
+                )
+
+        surat_jalan_map = {detail.barang_id: detail for detail in detail_rows}
+        input_ids = {item.barang_id for item in parsed_items}
+        if input_ids != set(surat_jalan_map.keys()):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    "items_diterima harus mencakup seluruh barang_id "
+                    "pada surat jalan tanpa barang tambahan"
+                ),
+            )
+        for item in parsed_items:
+            detail = surat_jalan_map[item.barang_id]
+            if item.qty_diterima > Decimal(str(detail.qty_kirim)):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        f"qty_diterima barang {item.barang_id} melebihi "
+                        "qty_kirim"
+                    ),
+                )
+
+        now = utcnow()
+        if (
+            pengiriman.pin_locked_until is not None
+            and pengiriman.pin_locked_until > now
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Verifikasi PIN terkunci. Coba lagi nanti",
+            )
+        if (
+            pengiriman.pin_locked_until is not None
+            and pengiriman.pin_locked_until <= now
+        ):
+            pengiriman.pin_attempts = 0
+            pengiriman.pin_locked_until = None
+
+        metode_verifikasi: str
+        if kode == pengiriman.qr_token:
+            metode_verifikasi = "qr"
+        elif kode == pengiriman.pin_verifikasi:
+            metode_verifikasi = "pin"
+        else:
+            pengiriman.pin_attempts = int(pengiriman.pin_attempts or 0) + 1
+            if pengiriman.pin_attempts >= 5:
+                pengiriman.pin_locked_until = now + timedelta(minutes=15)
+                db.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail=(
+                        "Kode verifikasi salah 5 kali. Coba lagi dalam "
+                        "15 menit"
+                    ),
+                )
+            sisa = 5 - pengiriman.pin_attempts
+            db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Kode verifikasi salah. Sisa percobaan: {sisa}",
+            )
+
+        saved_filename = save_validated_image(validated_foto)
+
+        for item in parsed_items:
+            detail = surat_jalan_map[item.barang_id]
+            detail.qty_diterima = item.qty_diterima
+            detail.kondisi = item.kondisi
+
+        all_utuh = all(
+            Decimal(str(detail.qty_diterima))
+            == Decimal(str(detail.qty_kirim))
+            for detail in detail_rows
+        )
+        for detail in detail_rows:
+            konfirmasi_stok_terima(
+                db,
+                barang_map[detail.barang_id],
+                posko_id=pengiriman.posko_id,
+                qty_kirim=detail.qty_kirim,
+                qty_diterima=detail.qty_diterima,
+                pengiriman_id=pengiriman.id,
+                user_id=current_user.id,
+                catatan_selisih=catatan_clean,
+            )
+
+        pengiriman.status = "terkirim_utuh" if all_utuh else "terkirim_sebagian"
+        pengiriman.tgl_tiba = now
+        pengiriman.diterima_oleh = current_user.id
+        pengiriman.lat_terima = Decimal(str(lat_terima))
+        pengiriman.lng_terima = Decimal(str(lng_terima))
+        pengiriman.catatan_selisih = catatan_clean
+        pengiriman.foto_bukti = saved_filename
+        pengiriman.metode_verifikasi = metode_verifikasi
+        if metode_verifikasi == "qr":
+            pengiriman.qr_used_at = now
+        pengiriman.pin_attempts = 0
+        pengiriman.pin_locked_until = None
+
+        if permintaan is not None:
+            _recalculate_permintaan_status(db, permintaan)
+
+        db.commit()
+        saved_filename = None
+        db.refresh(pengiriman)
+        return _build_pengiriman_out(
+            db,
+            pengiriman,
+            include_foto_url=True,
+            file_url_user_id=current_user.id,
+        )
+    except HTTPException:
+        db.rollback()
+        delete_upload(saved_filename)
+        raise
+    except StockError as exc:
+        db.rollback()
+        delete_upload(saved_filename)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        )
+    except Exception:
+        db.rollback()
+        delete_upload(saved_filename)
+        raise
+
+
+@router.patch(
+    "/pengiriman/{pengiriman_id}/retur",
+    response_model=PengirimanOut,
+    tags=["Transaksi"],
+)
+def retur_pengiriman(
+    pengiriman_id: int,
+    payload: ReturPengirimanIn,
+    db: Annotated[Session, Depends(get_db)],
+    current_admin: Annotated[User, Depends(require_admin)],
+) -> PengirimanOut:
+    try:
+        # Pre-read non-locking untuk mengetahui permintaan_id.
+        pre_row = db.execute(
+            select(Pengiriman.permintaan_id).where(
+                Pengiriman.id == pengiriman_id
+            )
+        ).first()
+        if pre_row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Pengiriman tidak ditemukan",
+            )
+        permintaan_id = pre_row.permintaan_id
+
+        # Lock order: permintaan_posko -> pengiriman -> barang_logistik id ASC.
+        permintaan = None
+        if permintaan_id is not None:
+            permintaan = db.scalar(
+                select(PermintaanPosko)
+                .where(PermintaanPosko.id == permintaan_id)
+                .with_for_update()
+            )
+            if permintaan is None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Permintaan terkait pengiriman tidak ditemukan",
+                )
+
+        pengiriman = db.scalar(
+            select(Pengiriman)
+            .where(Pengiriman.id == pengiriman_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if pengiriman is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Pengiriman tidak ditemukan",
+            )
+        if pengiriman.permintaan_id != permintaan_id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Data permintaan pengiriman berubah, silakan coba lagi",
+            )
+        if pengiriman.status != "dalam_perjalanan":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Pengiriman sudah berstatus final",
+            )
+
+        detail_rows = list(
+            db.scalars(
+                select(DetailPengiriman)
+                .where(DetailPengiriman.pengiriman_id == pengiriman_id)
+                .order_by(DetailPengiriman.barang_id.asc())
+            ).all()
+        )
+        if not detail_rows:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Detail pengiriman tidak ditemukan",
+            )
+        barang_ids = [detail.barang_id for detail in detail_rows]
+        barang_map = lock_barang_rows(db, barang_ids)
+        for detail in detail_rows:
+            barang = barang_map.get(detail.barang_id)
+            if barang is None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        f"Barang {detail.barang_id} pada pengiriman "
+                        "tidak ditemukan"
+                    ),
+                )
+            retur_stok_pengiriman(
+                db,
+                barang,
+                detail.qty_kirim,
+                pengiriman_id=pengiriman.id,
+                user_id=current_admin.id,
+            )
+
+        pengiriman.status = "gagal_retur"
+        pengiriman.tgl_retur = utcnow()
+        pengiriman.retur_oleh = current_admin.id
+        pengiriman.alasan_retur = payload.alasan_retur
+
+        if permintaan is not None:
+            _recalculate_permintaan_status(db, permintaan)
+
+        db.commit()
+        db.refresh(pengiriman)
+        return _build_pengiriman_out(
+            db,
+            pengiriman,
+            include_foto_url=True,
+            file_url_user_id=current_admin.id,
+        )
+    except HTTPException:
+        db.rollback()
+        raise
     except StockError as exc:
         db.rollback()
         raise HTTPException(
