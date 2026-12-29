@@ -108,7 +108,12 @@ export function MasterBarangScreen() {
     return items.filter((item) => {
       if (statusFilter === 'active' && !item.is_active) return false;
       if (statusFilter === 'inactive' && item.is_active) return false;
-      if (statusFilter === 'low' && item.stok_gudang > item.min_stok_alert) return false;
+      if (
+        statusFilter === 'low' &&
+        (!item.is_active || item.stok_gudang > item.min_stok_alert)
+      ) {
+        return false;
+      }
       if (!keyword) return true;
       const kategoriName = kategoriNameMap.get(item.kategori_id) ?? '';
       return `${item.nama_barang} ${item.satuan_dasar} ${item.nama_kemasan ?? ''} ${kategoriName}`
@@ -421,7 +426,10 @@ export function MasterBarangScreen() {
         <FormInput
           label="Kebutuhan per Orang (Opsional)"
           value={kebutuhanPerOrang}
-          onChangeText={setKebutuhanPerOrang}
+          onChangeText={(value) => {
+            setKebutuhanPerOrang(value);
+            if (!value.trim()) setJenisKebutuhan(null);
+          }}
           placeholder="Contoh: 0.4"
           keyboardType="decimal-pad"
           editable={!saving}
@@ -434,11 +442,15 @@ export function MasterBarangScreen() {
           options={JENIS_OPTIONS}
           onSelect={(value) => setJenisKebutuhan(value as JenisKebutuhan)}
           modalTitle="Pilih Jenis Kebutuhan"
-          helper="Wajib diisi jika kebutuhan per orang diisi."
-          disabled={saving}
+          helper={
+            kebutuhanPerOrang.trim()
+              ? 'Wajib diisi jika kebutuhan per orang diisi.'
+              : 'Isi Kebutuhan per Orang terlebih dahulu untuk memilih jenis kebutuhan.'
+          }
+          disabled={saving || !kebutuhanPerOrang.trim()}
         />
         <FormInput
-          label="Batas Minimum Stok Alert"
+          label="Batas Minimum Stok"
           value={minStokAlert}
           onChangeText={setMinStokAlert}
           placeholder="10"

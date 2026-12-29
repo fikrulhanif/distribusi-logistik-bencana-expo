@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
-import { useCallback, useMemo, useState, type ComponentProps } from 'react';
+import { useCallback, useMemo, useRef, useState, type ComponentProps } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -54,13 +54,14 @@ interface MasterMenuItem {
 export function MasterMenuScreen() {
   const { user } = useAuth();
   const router = useRouter();
+  const hasLoadedRef = useRef(false);
   const [counts, setCounts] = useState<MasterCounts>(INITIAL_COUNTS);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
 
-  const loadCounts = useCallback(async () => {
-    setLoading(true);
+  const loadCounts = useCallback(async (showLoader: boolean) => {
+    if (showLoader) setLoading(true);
     try {
       const [barangRes, poskoRes, donaturRes, kategoriRes, userRes] = await Promise.all([
         api.get<BarangLogistik[]>('/barang'),
@@ -77,6 +78,7 @@ export function MasterMenuScreen() {
         user: userRes.data.filter((item) => item.is_active).length,
       });
       setError(null);
+      hasLoadedRef.current = true;
     } catch (err) {
       setError(getApiErrorMessage(err, 'Gagal memuat ringkasan data master.'));
     } finally {
@@ -86,7 +88,7 @@ export function MasterMenuScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      void loadCounts();
+      void loadCounts(!hasLoadedRef.current);
     }, [loadCounts])
   );
 
@@ -174,7 +176,7 @@ export function MasterMenuScreen() {
 
         {loading ? <LoadingState message="Memuat data master..." /> : null}
 
-        {error ? <ErrorState message={error} onRetry={() => void loadCounts()} /> : null}
+        {error ? <ErrorState message={error} onRetry={() => void loadCounts(true)} /> : null}
 
         {!loading && !error ? (
           filteredItems.length === 0 ? (

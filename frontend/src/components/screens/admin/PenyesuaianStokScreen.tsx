@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, type Href } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -168,7 +168,7 @@ export function PenyesuaianStokScreen() {
       <ScrollView
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled">
-        <BackLink />
+        <BackLink fallbackHref={'/beranda' as Href} />
         <View style={styles.titleBlock}>
           <Text style={styles.title}>Penyesuaian Stok</Text>
           <Text style={styles.subtitle}>

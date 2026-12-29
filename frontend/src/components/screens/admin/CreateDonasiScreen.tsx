@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
+import { isAxiosError } from 'axios';
 import { randomUUID } from 'expo-crypto';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, type Href } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -54,6 +55,7 @@ export function CreateDonasiScreen() {
   const [items, setItems] = useState<DraftItem[]>(() => [createDraftItem()]);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [idConflict, setIdConflict] = useState(false);
 
   const loadOptions = useCallback(async () => {
     setLoading(true);
@@ -174,6 +176,7 @@ export function CreateDonasiScreen() {
       setDonaturId(null);
       setCatatan('');
       setItems([createDraftItem()]);
+      setIdConflict(false);
       setSaving(false);
 
       Alert.alert(
@@ -182,10 +185,29 @@ export function CreateDonasiScreen() {
         [{ text: 'Selesai' }]
       );
     } catch (err) {
+      setIdConflict(isAxiosError(err) && err.response?.status === 409);
       setFormError(getApiErrorMessage(err, 'Gagal menyimpan donasi masuk.'));
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleResetTransactionId = () => {
+    Alert.alert(
+      'Buat Transaksi Baru',
+      'ID permintaan lama sudah tercatat di server dengan isi yang berbeda. Buat ID transaksi baru agar isi form saat ini dapat dikirim ulang?',
+      [
+        { text: 'Batal', style: 'cancel' },
+        {
+          text: 'Buat Transaksi Baru',
+          onPress: () => {
+            setClientRequestId(randomUUID());
+            setIdConflict(false);
+            setFormError(null);
+          },
+        },
+      ]
+    );
   };
 
   const noMasterData = !loading && !error && (donaturList.length === 0 || barangList.length === 0);
@@ -196,7 +218,7 @@ export function CreateDonasiScreen() {
       <ScrollView
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled">
-        <BackLink />
+        <BackLink fallbackHref={'/beranda' as Href} />
         <View style={styles.titleBlock}>
           <Text style={styles.title}>Catat Donasi Masuk</Text>
           <Text style={styles.subtitle}>
@@ -319,6 +341,28 @@ export function CreateDonasiScreen() {
               <View style={styles.errorBox} accessibilityLiveRegion="polite">
                 <Ionicons name="alert-circle-outline" size={18} color={Colors.onDangerContainer} />
                 <Text style={styles.errorText}>{formError}</Text>
+              </View>
+            ) : null}
+
+            {idConflict ? (
+              <View style={styles.conflictCard}>
+                <Text style={styles.conflictText}>
+                  ID transaksi ini sudah tercatat di server dengan isi yang berbeda. Buat ID
+                  transaksi baru untuk mengirim ulang isi form saat ini.
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Buat Transaksi Baru"
+                  disabled={saving}
+                  onPress={handleResetTransactionId}
+                  style={({ pressed }) => [
+                    styles.resetButton,
+                    pressed && styles.pressed,
+                    saving && styles.disabled,
+                  ]}>
+                  <Ionicons name="refresh-outline" size={18} color={Colors.primary} />
+                  <Text style={styles.resetButtonText}>Buat Transaksi Baru</Text>
+                </Pressable>
               </View>
             ) : null}
 
@@ -462,6 +506,35 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 18,
     color: Colors.onDangerContainer,
+  },
+  conflictCard: {
+    gap: Spacing.sm,
+    padding: Spacing.md,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.outlineVariant,
+    backgroundColor: Colors.surface,
+  },
+  conflictText: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: Colors.textSecondary,
+  },
+  resetButton: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.xs,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    backgroundColor: Colors.primaryContainer,
+  },
+  resetButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.primary,
   },
   submitButton: {
     minHeight: 52,

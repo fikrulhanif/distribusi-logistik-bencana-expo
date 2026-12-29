@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import type { Href } from 'expo-router';
 import type { ReactNode } from 'react';
 import {
   Pressable,
@@ -62,7 +63,7 @@ export function MasterListScaffold({
     <View style={styles.screen}>
       <BrandHeader subtitle={getHeaderSubtitle(user)} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <BackLink />
+        <BackLink fallbackHref={'/master' as Href} />
         <View style={styles.titleBlock}>
           <Text style={styles.title}>{title}</Text>
           <Text style={styles.subtitle}>{subtitle}</Text>

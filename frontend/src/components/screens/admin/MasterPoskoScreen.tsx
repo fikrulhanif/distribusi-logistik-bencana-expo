@@ -136,8 +136,8 @@ export function MasterPoskoScreen() {
     setEditing(item);
     setNamaPosko(item.nama_posko);
     setAlamat(item.alamat);
-    setLat(String(item.lat));
-    setLng(String(item.lng));
+    setLat(item.lat.toFixed(7));
+    setLng(item.lng.toFixed(7));
     setKapasitas(String(item.kapasitas_jiwa));
     setJmlPengungsi(String(item.jml_pengungsi));
     setMapRegion({
@@ -345,7 +345,8 @@ export function MasterPoskoScreen() {
         <View style={styles.mapSection}>
           <Text style={styles.mapLabel}>Titik Koordinat Peta</Text>
           <Text style={styles.mapHelper}>
-            Ketuk peta untuk memilih titik koordinat posko, atau isi manual di bawah.
+            Geser dan cubit peta untuk menemukan lokasi, lalu ketuk untuk memilih titik
+            koordinat posko atau isi manual di bawah.
           </Text>
           <View style={styles.mapFrame}>
             <MapView
@@ -353,8 +354,6 @@ export function MasterPoskoScreen() {
               style={styles.map}
               initialRegion={mapRegion}
               onPress={handleMapPress}
-              scrollEnabled={false}
-              zoomEnabled={false}
               pitchEnabled={false}
               rotateEnabled={false}
               toolbarEnabled={false}>

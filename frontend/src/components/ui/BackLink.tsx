@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import { Pressable, StyleSheet, Text } from 'react-native';
 
 import { Colors, Spacing } from '@/constants/theme';
@@ -7,16 +7,33 @@ import { Colors, Spacing } from '@/constants/theme';
 interface BackLinkProps {
   label?: string;
   onPress?: () => void;
+  fallbackHref?: Href;
 }
 
-export function BackLink({ label = 'Kembali', onPress }: BackLinkProps) {
+export function BackLink({
+  label = 'Kembali',
+  onPress,
+  fallbackHref = '/' as Href,
+}: BackLinkProps) {
   const router = useRouter();
+
+  const handlePress = () => {
+    if (onPress) {
+      onPress();
+      return;
+    }
+    if (router.canGoBack()) {
+      router.back();
+      return;
+    }
+    router.replace(fallbackHref);
+  };
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      onPress={onPress ?? (() => router.back())}
+      onPress={handlePress}
       style={({ pressed }) => [styles.button, pressed && styles.pressed]}>
       <Ionicons name="chevron-back" size={20} color={Colors.primary} />
       <Text style={styles.label}>{label}</Text>

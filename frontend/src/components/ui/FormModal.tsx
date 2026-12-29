@@ -37,7 +37,11 @@ export function FormModal({
   children,
 }: FormModalProps) {
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+    <Modal
+      visible={visible}
+      animationType="slide"
+      onRequestClose={submitting ? () => {} : onClose}
+      statusBarTranslucent>
       <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
         <KeyboardAvoidingView
           style={styles.flex}

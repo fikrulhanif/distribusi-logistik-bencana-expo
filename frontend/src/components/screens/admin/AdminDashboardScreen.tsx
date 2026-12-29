@@ -138,7 +138,7 @@ export function AdminDashboardScreen() {
               size={18}
               color={Colors.onPrimaryContainer}
             />
-            <Text style={styles.secondaryActionText}>+ Catat Donasi Masuk</Text>
+            <Text style={styles.secondaryActionText}>Catat Donasi Masuk</Text>
           </Pressable>
           <Pressable
             accessibilityRole="button"
@@ -146,7 +146,7 @@ export function AdminDashboardScreen() {
             onPress={() => router.push('/distribusi' as Href)}
             style={({ pressed }) => [styles.primaryAction, pressed && styles.pressed]}>
             <Ionicons name="add-circle-outline" size={18} color={Colors.onPrimary} />
-            <Text style={styles.primaryActionText}>+ Buat Pengiriman</Text>
+            <Text style={styles.primaryActionText}>Buat Pengiriman</Text>
           </Pressable>
         </View>
         <Pressable

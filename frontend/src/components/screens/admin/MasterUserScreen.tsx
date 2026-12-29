@@ -147,7 +147,7 @@ export function MasterUserScreen() {
       setFormError('Posko wajib dipilih untuk akun dengan role Koordinator Posko.');
       return;
     }
-    const passwordValue = password.trim();
+    const passwordValue = password;
     if (!editing && !passwordValue) {
       setFormError('Kata sandi wajib diisi untuk akun baru.');
       return;

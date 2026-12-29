@@ -232,7 +232,6 @@ export function MasterDonaturScreen() {
           value={kontak}
           onChangeText={setKontak}
           placeholder="Contoh: 0812xxxx atau PIC"
-          keyboardType="phone-pad"
           editable={!saving}
         />
       </FormModal>
