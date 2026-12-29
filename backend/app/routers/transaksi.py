@@ -1065,6 +1065,7 @@ def _load_sisa_permintaan(
         .join(Pengiriman, Pengiriman.id == DetailPengiriman.pengiriman_id)
         .where(
             Pengiriman.permintaan_id == permintaan_id,
+            Pengiriman.status.in_(("terkirim_utuh", "terkirim_sebagian")),
             DetailPengiriman.barang_id.in_(barang_ids),
         )
         .group_by(DetailPengiriman.barang_id)
@@ -1123,12 +1124,22 @@ def _build_allocation_snapshot(
     selected_score = next(
         score for posko, score in ranked if posko.id == posko_id
     )
-    rekomendasi_id = kandidat[0][0].id if kandidat else None
-    is_override = rekomendasi_id is not None and posko_id != rekomendasi_id
+    top_score = kandidat[0][1].skor_prioritas if kandidat else None
+    top_ids = {
+        posko.id for posko, score in kandidat
+        if score.skor_prioritas == top_score
+    }
+    is_override = bool(top_ids) and posko_id not in top_ids
+    rekomendasi_ids = (
+        [posko.id for posko, score in kandidat if score.skor_prioritas == top_score]
+        if top_ids
+        else []
+    )
     rekomendasi_json = {
         "dibuat_at": datetime.now(timezone.utc).isoformat(),
         "posko_terpilih_id": posko_id,
-        "posko_rekomendasi_id": rekomendasi_id,
+        "posko_rekomendasi_id": rekomendasi_ids[0] if rekomendasi_ids else None,
+        "posko_rekomendasi_ids": rekomendasi_ids,
         "is_override": is_override,
         "peringkat": peringkat,
     }

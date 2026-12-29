@@ -604,3 +604,113 @@ def test_create_pengiriman_parallel_same_permintaan_max_one_passes(
         assert verify.scalar(select(func.count(DetailPermintaanPosko.id))) == 1
     finally:
         verify.close()
+
+
+def test_create_pengiriman_tied_top_score_is_not_override(client, db, base_data):
+    posko = base_data["posko"]
+    relawan = base_data["relawan"]
+    b1 = base_data["barang1"]
+    admin_headers = _login(client, "admin@test.id")
+
+    # Identical capacity/occupancy/deficit => identical top score with base posko.
+    posko2 = Posko(
+        nama_posko="Posko Seri",
+        alamat="Alamat Posko Seri",
+        lat=Decimal("-0.9400000"),
+        lng=Decimal("100.4200000"),
+        kapasitas_jiwa=posko.kapasitas_jiwa,
+        jml_pengungsi=posko.jml_pengungsi,
+        is_active=True,
+    )
+    db.add(posko2)
+    db.commit()
+
+    # Save with higher id (not first by id) should still not be override.
+    res = client.post(
+        f"{API}/pengiriman",
+        headers=admin_headers,
+        json=_pengiriman_payload(
+            posko_id=posko2.id,
+            relawan_id=relawan.id,
+            items=[{"barang_id": b1.id, "qty_kirim": 4}],
+        ),
+    )
+    assert res.status_code == 201, res.text
+    body = res.json()
+    assert body["is_override"] is False
+
+    allocation = db.scalar(
+        select(AiAllocationLog).where(
+            AiAllocationLog.pengiriman_id == body["id"]
+        )
+    )
+    assert allocation.is_override is False
+    assert set(allocation.rekomendasi_json["posko_rekomendasi_ids"]) == {
+        posko.id,
+        posko2.id,
+    }
+
+
+def test_create_pengiriman_parallel_same_client_request_id(
+    session_factory, base_data
+):
+    from fastapi.testclient import TestClient
+
+    from app.core.database import get_db
+    from app.main import app
+
+    posko = base_data["posko"]
+    relawan = base_data["relawan"]
+    b1_id = base_data["barang1"].id
+    barrier = threading.Barrier(2)
+    client_request_id = str(uuid.uuid4())
+
+    def override_get_db():
+        session = session_factory()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        with TestClient(app) as setup_client:
+            headers = _login(setup_client, "admin@test.id")
+
+            def worker():
+                barrier.wait(timeout=5)
+                with TestClient(app) as worker_client:
+                    res = worker_client.post(
+                        f"{API}/pengiriman",
+                        headers=headers,
+                        json=_pengiriman_payload(
+                            posko_id=posko.id,
+                            relawan_id=relawan.id,
+                            client_request_id=client_request_id,
+                            items=[{"barang_id": b1_id, "qty_kirim": 5}],
+                        ),
+                    )
+                return res.status_code, res.json()
+
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                futures = [executor.submit(worker) for _ in range(2)]
+                results = [f.result() for f in futures]
+    finally:
+        app.dependency_overrides.clear()
+
+    statuses = sorted(code for code, _ in results)
+    assert statuses == [200, 201], results
+    ids = {body["id"] for _, body in results}
+    assert len(ids) == 1
+
+    verify = session_factory()
+    try:
+        assert verify.scalar(select(func.count(Pengiriman.id))) == 1
+        assert verify.scalar(select(func.count(DetailPengiriman.id))) == 1
+        assert verify.scalar(select(func.count(LogMutasiStok.id))) == 1
+        assert verify.scalar(select(func.count(AiAllocationLog.id))) == 1
+        barang = verify.get(BarangLogistik, b1_id)
+        assert barang.stok_gudang == Decimal("95.00")
+        assert barang.stok_dalam_perjalanan == Decimal("5.00")
+    finally:
+        verify.close()
