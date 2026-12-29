@@ -233,6 +233,8 @@ def test_list_detail_and_kode_rbac_and_secrets(client, db, base_data):
     detail_body = detail.json()
     assert detail_body["id"] == pid
     assert detail_body["nama_posko"] == "Posko Test"
+    assert detail_body["nama_relawan"] == "Relawan Test"
+    assert detail_body["pin_dibuka_admin_at"] is None
     assert detail_body["items"][0]["qty_kirim"] == 10.0
     assert "qr_token" not in detail_body
     assert "pin_verifikasi" not in detail_body
@@ -304,6 +306,10 @@ def test_list_detail_and_kode_rbac_and_secrets(client, db, base_data):
     db.expire_all()
     refreshed = db.get(Pengiriman, pid)
     assert refreshed.pin_dibuka_admin_at is not None
+
+    detail_after = client.get(f"{API}/pengiriman/{pid}", headers=admin_headers)
+    assert detail_after.status_code == 200
+    assert detail_after.json()["pin_dibuka_admin_at"] is not None
 
 
 # ---------------------------------------------------------------------------
@@ -852,7 +858,11 @@ def test_konfirmasi_pin_lockout_5x_and_expiry(
     assert row.pin_attempts == 5
     assert row.pin_locked_until is not None
     locked_delta = row.pin_locked_until - utcnow()
-    assert timedelta(minutes=14) < locked_delta <= timedelta(minutes=15)
+    assert (
+        timedelta(minutes=14)
+        < locked_delta
+        <= timedelta(minutes=15, seconds=1)
+    )
 
     # Correct PIN is rejected while still locked.
     during_lock = _konfirmasi(

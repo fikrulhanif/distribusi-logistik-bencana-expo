@@ -1023,6 +1023,14 @@ def _build_pengiriman_list_out(
     ).all()
     nama_posko_map = {posko_id: nama for posko_id, nama in posko_rows}
 
+    relawan_ids = {pengiriman.relawan_id for pengiriman in pengiriman_list}
+    relawan_rows = db.execute(
+        select(User.id, User.nama).where(User.id.in_(relawan_ids))
+    ).all()
+    nama_relawan_map = {
+        relawan_id: nama for relawan_id, nama in relawan_rows
+    }
+
     item_rows = db.execute(
         select(DetailPengiriman, BarangLogistik)
         .join(BarangLogistik, BarangLogistik.id == DetailPengiriman.barang_id)
@@ -1079,6 +1087,9 @@ def _build_pengiriman_list_out(
                 nama_posko=nama_posko_map.get(pengiriman.posko_id, ""),
                 admin_id=pengiriman.admin_id,
                 relawan_id=pengiriman.relawan_id,
+                nama_relawan=nama_relawan_map.get(
+                    pengiriman.relawan_id, ""
+                ),
                 status=pengiriman.status,
                 is_override=(
                     bool(allocation.is_override) if allocation else False
@@ -1088,6 +1099,7 @@ def _build_pengiriman_list_out(
                 ),
                 tgl_kirim=pengiriman.tgl_kirim,
                 tgl_tiba=pengiriman.tgl_tiba,
+                pin_dibuka_admin_at=pengiriman.pin_dibuka_admin_at,
                 dilaporkan_gagal_at=pengiriman.dilaporkan_gagal_at,
                 alasan_retur=pengiriman.alasan_retur,
                 tgl_retur=pengiriman.tgl_retur,
@@ -1859,10 +1871,15 @@ def konfirmasi_pengiriman(
             pengiriman.pin_attempts = 0
             pengiriman.pin_locked_until = None
 
+        kode_bytes = kode.encode("utf-8")
         metode_verifikasi: str
-        if kode == pengiriman.qr_token:
+        if secrets.compare_digest(
+            kode_bytes, pengiriman.qr_token.encode("utf-8")
+        ):
             metode_verifikasi = "qr"
-        elif kode == pengiriman.pin_verifikasi:
+        elif secrets.compare_digest(
+            kode_bytes, pengiriman.pin_verifikasi.encode("utf-8")
+        ):
             metode_verifikasi = "pin"
         else:
             pengiriman.pin_attempts = int(pengiriman.pin_attempts or 0) + 1
@@ -1910,8 +1927,12 @@ def konfirmasi_pengiriman(
         pengiriman.status = "terkirim_utuh" if all_utuh else "terkirim_sebagian"
         pengiriman.tgl_tiba = now
         pengiriman.diterima_oleh = current_user.id
-        pengiriman.lat_terima = Decimal(str(lat_terima))
-        pengiriman.lng_terima = Decimal(str(lng_terima))
+        pengiriman.lat_terima = Decimal(str(lat_terima)).quantize(
+            Decimal("0.0000001")
+        )
+        pengiriman.lng_terima = Decimal(str(lng_terima)).quantize(
+            Decimal("0.0000001")
+        )
         pengiriman.catatan_selisih = catatan_clean
         pengiriman.foto_bukti = saved_filename
         pengiriman.metode_verifikasi = metode_verifikasi

@@ -275,11 +275,13 @@ class PengirimanOut(BaseModel):
     nama_posko: str
     admin_id: int
     relawan_id: int
+    nama_relawan: str
     status: str
     is_override: bool
     alasan_override: str | None
     tgl_kirim: UtcDatetime
     tgl_tiba: UtcDatetime | None
+    pin_dibuka_admin_at: UtcDatetime | None
     dilaporkan_gagal_at: UtcDatetime | None
     alasan_retur: str | None
     tgl_retur: UtcDatetime | None
