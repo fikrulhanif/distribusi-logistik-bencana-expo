@@ -37,6 +37,7 @@ class Settings(BaseSettings):
 
     # Cloud AI (only used by backend)
     GEMINI_API_KEY: str = ""
+    GEMINI_FALLBACK_API_KEY: str = ""
     GROQ_API_KEY: str = ""
 
     # CORS
