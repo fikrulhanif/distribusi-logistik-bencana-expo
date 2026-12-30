@@ -1,11 +1,5 @@
-import { ModulePlaceholderScreen } from '@/components/screens/ModulePlaceholderScreen';
+import { RiwayatRelawanScreen } from '@/components/screens/relawan/RiwayatRelawanScreen';
 
 export default function RelawanRiwayatScreen() {
-  return (
-    <ModulePlaceholderScreen
-      title="Riwayat Pengiriman"
-      description="Riwayat pengiriman yang telah selesai akan tampil di sini."
-      icon="time-outline"
-    />
-  );
+  return <RiwayatRelawanScreen />;
 }

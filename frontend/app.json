@@ -34,7 +34,21 @@
         }
       ],
       "expo-secure-store",
-      "expo-sharing"
+      "expo-sharing",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "LogiSiaga memerlukan kamera untuk mengambil foto bukti serah-terima dan memindai QR Code verifikasi posko.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "LogiSiaga memerlukan lokasi Anda saat mengirim koordinat serah-terima pengiriman."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

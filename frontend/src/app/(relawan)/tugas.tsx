@@ -1,11 +1,5 @@
-import { ModulePlaceholderScreen } from '@/components/screens/ModulePlaceholderScreen';
+import { TugasRelawanScreen } from '@/components/screens/relawan/TugasRelawanScreen';
 
 export default function RelawanTugasScreen() {
-  return (
-    <ModulePlaceholderScreen
-      title="Tugas Pengiriman"
-      description="Daftar pengiriman aktif yang ditugaskan kepada Anda akan tampil di sini."
-      icon="car-outline"
-    />
-  );
+  return <TugasRelawanScreen />;
 }

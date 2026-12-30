@@ -14,6 +14,7 @@ export default function RelawanLayout() {
           iconFocused: 'person',
         },
       ]}
+      hiddenScreens={['konfirmasi-pengiriman', 'detail-riwayat']}
     />
   );
 }
