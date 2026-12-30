@@ -29,6 +29,7 @@ export default function PoskoLayout() {
           iconFocused: 'person',
         },
       ]}
+      hiddenScreens={['create-permintaan', 'detail-permintaan']}
     />
   );
 }

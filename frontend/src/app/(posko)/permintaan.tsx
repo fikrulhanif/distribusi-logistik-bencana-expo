@@ -1,11 +1,5 @@
-import { ModulePlaceholderScreen } from '@/components/screens/ModulePlaceholderScreen';
+import { PermintaanListScreen } from '@/components/screens/posko/PermintaanListScreen';
 
 export default function PoskoPermintaanScreen() {
-  return (
-    <ModulePlaceholderScreen
-      title="Permintaan"
-      description="Ajukan dan pantau permintaan logistik untuk posko Anda."
-      icon="document-text-outline"
-    />
-  );
+  return <PermintaanListScreen />;
 }

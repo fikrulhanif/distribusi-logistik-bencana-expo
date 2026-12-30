@@ -1,8 +1,8 @@
-import { Ionicons } from '@expo/vector-icons';
-import { StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from "@expo/vector-icons";
+import { StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Colors, Spacing } from '@/constants/theme';
+import { Colors, Spacing } from "@/constants/theme";
 
 interface BrandHeaderProps {
   subtitle: string;
@@ -28,8 +28,8 @@ export function BrandHeader({ subtitle }: BrandHeaderProps) {
 
 const styles = StyleSheet.create({
   container: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: Spacing.md,
     paddingHorizontal: Spacing.pageMargin,
     paddingBottom: Spacing.md,
@@ -41,8 +41,8 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     backgroundColor: Colors.primary,
   },
   textBlock: {
@@ -51,13 +51,13 @@ const styles = StyleSheet.create({
   },
   brand: {
     fontSize: 18,
-    fontWeight: '700',
+    fontWeight: "700",
     color: Colors.primary,
     letterSpacing: -0.2,
   },
   subtitle: {
     fontSize: 12,
-    fontWeight: '500',
+    fontWeight: "500",
     color: Colors.textSecondary,
   },
 });

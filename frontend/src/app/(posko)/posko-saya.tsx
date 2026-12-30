@@ -1,11 +1,5 @@
-import { ModulePlaceholderScreen } from '@/components/screens/ModulePlaceholderScreen';
+import { PoskoDashboardScreen } from '@/components/screens/posko/PoskoDashboardScreen';
 
 export default function PoskoSayaScreen() {
-  return (
-    <ModulePlaceholderScreen
-      title="Posko Saya"
-      description="Status posko, sisa stok saat ini, dan pembaruan kondisi harian akan tampil di sini."
-      icon="home-outline"
-    />
-  );
+  return <PoskoDashboardScreen />;
 }
