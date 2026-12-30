@@ -21,6 +21,7 @@ interface RoleTabLayoutProps {
 export function RoleTabLayout({ tabs, hiddenScreens = [] }: RoleTabLayoutProps) {
   return (
     <Tabs
+      backBehavior="history"
       screenOptions={{
         headerShown: false,
         sceneStyle: { backgroundColor: Colors.background },

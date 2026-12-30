@@ -38,6 +38,7 @@ export function PermintaanListScreen() {
   const { user } = useAuth();
   const router = useRouter();
   const hasLoadedRef = useRef(false);
+  const requestSeqRef = useRef(0);
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('semua');
   const [permintaanList, setPermintaanList] = useState<PermintaanPosko[]>([]);
@@ -47,19 +48,25 @@ export function PermintaanListScreen() {
 
   const loadData = useCallback(
     async (showLoader: boolean) => {
+      const requestId = requestSeqRef.current + 1;
+      requestSeqRef.current = requestId;
       if (showLoader) setLoading(true);
       try {
         const { data } = await api.get<PermintaanPosko[]>('/permintaan-posko', {
           params: statusFilter === 'semua' ? undefined : { status: statusFilter },
         });
+        if (requestSeqRef.current !== requestId) return;
         setPermintaanList(data);
         setError(null);
         hasLoadedRef.current = true;
       } catch (err) {
+        if (requestSeqRef.current !== requestId) return;
         setError(getApiErrorMessage(err, 'Gagal memuat daftar permintaan posko.'));
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (requestSeqRef.current === requestId) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [statusFilter]

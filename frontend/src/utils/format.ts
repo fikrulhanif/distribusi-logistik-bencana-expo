@@ -44,7 +44,7 @@ export function formatTimeWib(iso: string | null | undefined): string {
   const parts = new Intl.DateTimeFormat('id-ID', {
     hour: '2-digit',
     minute: '2-digit',
-    hour12: false,
+    hourCycle: 'h23',
     timeZone: 'Asia/Jakarta',
   }).formatToParts(date);
   const hour = parts.find((part) => part.type === 'hour')?.value ?? '00';

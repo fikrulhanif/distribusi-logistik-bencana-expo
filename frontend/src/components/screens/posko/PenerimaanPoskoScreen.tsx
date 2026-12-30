@@ -1,7 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, type Href } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  BackHandler,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -41,6 +42,7 @@ export function PenerimaanPoskoScreen() {
   const [kode, setKode] = useState<KodePengiriman | null>(null);
   const [kodeLoading, setKodeLoading] = useState(false);
   const [kodeError, setKodeError] = useState<string | null>(null);
+  const activeKodeRequestRef = useRef(0);
 
   const loadData = useCallback(async (showLoader: boolean) => {
     if (showLoader) setLoading(true);
@@ -75,33 +77,52 @@ export function PenerimaanPoskoScreen() {
   };
 
   const loadKode = useCallback(async (pengirimanId: number) => {
+    const requestId = activeKodeRequestRef.current + 1;
+    activeKodeRequestRef.current = requestId;
     setKodeLoading(true);
     setKodeError(null);
     try {
       const { data } = await api.get<KodePengiriman>(
         `/pengiriman/${pengirimanId}/kode`
       );
+      if (activeKodeRequestRef.current !== requestId) return;
+      if (data.pengiriman_id !== pengirimanId) {
+        setKode(null);
+        setKodeError('Kode verifikasi tidak sesuai dengan pengiriman yang dipilih.');
+        return;
+      }
       setKode(data);
     } catch (err) {
+      if (activeKodeRequestRef.current !== requestId) return;
       setKode(null);
       setKodeError(getApiErrorMessage(err, 'Gagal memuat QR dan PIN pengiriman.'));
     } finally {
-      setKodeLoading(false);
+      if (activeKodeRequestRef.current === requestId) setKodeLoading(false);
     }
   }, []);
+
+  const closeDetail = useCallback(() => {
+    activeKodeRequestRef.current += 1;
+    setSelected(null);
+    setKode(null);
+    setKodeError(null);
+    setKodeLoading(false);
+  }, []);
+
+  useEffect(() => {
+    if (!selected) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      closeDetail();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [selected, closeDetail]);
 
   const openDetail = (item: PengirimanPosko) => {
     setSelected(item);
     setKode(null);
     setKodeError(null);
     void loadKode(item.id);
-  };
-
-  const closeDetail = () => {
-    setSelected(null);
-    setKode(null);
-    setKodeError(null);
-    setKodeLoading(false);
   };
 
   const headerSubtitle = selected?.nama_posko ?? getHeaderSubtitle(user);

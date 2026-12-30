@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams, type Href } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { api } from '@/api/client';
@@ -24,22 +24,29 @@ export function DetailPermintaanPoskoScreen() {
   const [permintaan, setPermintaan] = useState<PermintaanPosko | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
 
   const loadData = useCallback(async () => {
+    const requestId = requestSeqRef.current + 1;
+    requestSeqRef.current = requestId;
     if (!Number.isInteger(permintaanId) || permintaanId <= 0) {
+      setPermintaan(null);
       setError('ID permintaan tidak valid.');
       setLoading(false);
       return;
     }
     setLoading(true);
+    setError(null);
     try {
       const { data } = await api.get<PermintaanPosko>(`/permintaan-posko/${permintaanId}`);
+      if (requestSeqRef.current !== requestId) return;
       setPermintaan(data);
       setError(null);
     } catch (err) {
+      if (requestSeqRef.current !== requestId) return;
       setError(getApiErrorMessage(err, 'Gagal memuat detail permintaan.'));
     } finally {
-      setLoading(false);
+      if (requestSeqRef.current === requestId) setLoading(false);
     }
   }, [permintaanId]);
 
@@ -49,7 +56,8 @@ export function DetailPermintaanPoskoScreen() {
     }, [loadData])
   );
 
-  const status = permintaan ? getPermintaanStatusMeta(permintaan.status) : null;
+  const activePermintaan = permintaan?.id === permintaanId ? permintaan : null;
+  const status = activePermintaan ? getPermintaanStatusMeta(activePermintaan.status) : null;
 
   return (
     <View style={styles.screen}>
@@ -63,35 +71,37 @@ export function DetailPermintaanPoskoScreen() {
           </Text>
         </View>
 
-        {loading && !permintaan ? <LoadingState message="Memuat detail permintaan..." /> : null}
+        {!activePermintaan && loading ? (
+          <LoadingState message="Memuat detail permintaan..." />
+        ) : null}
 
-        {!loading && error && !permintaan ? (
+        {!loading && error && !activePermintaan ? (
           <ErrorState message={error} onRetry={() => void loadData()} />
         ) : null}
 
-        {permintaan && status ? (
+        {activePermintaan && status ? (
           <>
             {error ? <ErrorState message={error} onRetry={() => void loadData()} /> : null}
 
             <View style={styles.card}>
               <View style={styles.cardHeader}>
                 <View style={styles.cardHeaderText}>
-                  <Text style={styles.cardTitle}>Permintaan #{permintaan.id}</Text>
+                  <Text style={styles.cardTitle}>Permintaan #{activePermintaan.id}</Text>
                   <Text style={styles.cardDate}>
-                    Diajukan {formatDateTime(permintaan.tgl_minta)}
+                    Diajukan {formatDateTime(activePermintaan.tgl_minta)}
                   </Text>
                 </View>
                 <Badge label={status.label} tone={status.tone} />
               </View>
               <View style={styles.metaRow}>
                 <Text style={styles.metaLabel}>Posko</Text>
-                <Text style={styles.metaValue}>{permintaan.nama_posko}</Text>
+                <Text style={styles.metaValue}>{activePermintaan.nama_posko}</Text>
               </View>
-              {permintaan.diputuskan_at ? (
+              {activePermintaan.diputuskan_at ? (
                 <View style={styles.metaRow}>
                   <Text style={styles.metaLabel}>Diputuskan</Text>
                   <Text style={styles.metaValue}>
-                    {formatDateTime(permintaan.diputuskan_at)}
+                    {formatDateTime(activePermintaan.diputuskan_at)}
                   </Text>
                 </View>
               ) : null}
@@ -99,12 +109,12 @@ export function DetailPermintaanPoskoScreen() {
 
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>Daftar Barang Diminta</Text>
-              <Text style={styles.sectionHint}>{permintaan.items.length} Item</Text>
+              <Text style={styles.sectionHint}>{activePermintaan.items.length} Item</Text>
             </View>
 
             <View style={styles.card}>
-              {permintaan.items.map((item, index) => {
-                const isLast = index === permintaan.items.length - 1;
+              {activePermintaan.items.map((item, index) => {
+                const isLast = index === activePermintaan.items.length - 1;
                 return (
                   <View
                     key={item.id}
@@ -118,11 +128,11 @@ export function DetailPermintaanPoskoScreen() {
               })}
             </View>
 
-            {permintaan.tag_urgensi && permintaan.tag_urgensi.length > 0 ? (
+            {activePermintaan.tag_urgensi && activePermintaan.tag_urgensi.length > 0 ? (
               <View style={styles.card}>
                 <Text style={styles.fieldLabel}>Tag Urgensi</Text>
                 <View style={styles.tagRow}>
-                  {permintaan.tag_urgensi.map((tag) => (
+                  {activePermintaan.tag_urgensi.map((tag) => (
                     <View key={tag} style={styles.tagChip}>
                       <Text style={styles.tagText}>{tag}</Text>
                     </View>
@@ -131,14 +141,14 @@ export function DetailPermintaanPoskoScreen() {
               </View>
             ) : null}
 
-            {permintaan.catatan_lapangan ? (
+            {activePermintaan.catatan_lapangan ? (
               <View style={styles.card}>
                 <Text style={styles.fieldLabel}>Catatan Lapangan</Text>
-                <Text style={styles.bodyText}>{permintaan.catatan_lapangan}</Text>
+                <Text style={styles.bodyText}>{activePermintaan.catatan_lapangan}</Text>
               </View>
             ) : null}
 
-            {permintaan.alasan_tolak ? (
+            {activePermintaan.alasan_tolak ? (
               <View style={styles.rejectedBox}>
                 <Ionicons
                   name="close-circle-outline"
@@ -146,7 +156,7 @@ export function DetailPermintaanPoskoScreen() {
                   color={Colors.onDangerContainer}
                 />
                 <Text style={styles.rejectedText}>
-                  Alasan penolakan: {permintaan.alasan_tolak}
+                  Alasan penolakan: {activePermintaan.alasan_tolak}
                 </Text>
               </View>
             ) : null}

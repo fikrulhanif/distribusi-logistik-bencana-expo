@@ -3,7 +3,6 @@ import { randomUUID } from 'expo-crypto';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   Pressable,
   RefreshControl,
@@ -500,13 +499,6 @@ export function PoskoDashboardScreen() {
           <Ionicons name="add-circle-outline" size={20} color={Colors.primary} />
           <Text style={styles.addButtonText}>Tambah Barang</Text>
         </Pressable>
-
-        {saving ? (
-          <View style={styles.savingRow}>
-            <ActivityIndicator size="small" color={Colors.primary} />
-            <Text style={styles.infoBoxText}>Menyimpan laporan...</Text>
-          </View>
-        ) : null}
       </FormModal>
     </View>
   );
@@ -737,11 +729,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     color: Colors.primary,
-  },
-  savingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
   },
   pressed: {
     opacity: 0.85,

@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { isAxiosError } from 'axios';
 import { randomUUID } from 'expo-crypto';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -43,6 +43,8 @@ export function CreatePermintaanScreen() {
   const router = useRouter();
   const poskoId = user?.role === 'posko' ? user.posko_id : null;
 
+  const hasLoadedRef = useRef(false);
+
   const [barangList, setBarangList] = useState<BarangLogistik[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -56,12 +58,13 @@ export function CreatePermintaanScreen() {
   const [formError, setFormError] = useState<string | null>(null);
   const [idConflict, setIdConflict] = useState(false);
 
-  const loadOptions = useCallback(async () => {
-    setLoading(true);
+  const loadOptions = useCallback(async (showLoader: boolean) => {
+    if (showLoader) setLoading(true);
     try {
       const { data } = await api.get<BarangLogistik[]>('/barang');
       setBarangList(data);
       setError(null);
+      hasLoadedRef.current = true;
     } catch (err) {
       setError(getApiErrorMessage(err, 'Gagal memuat data barang logistik.'));
     } finally {
@@ -71,7 +74,7 @@ export function CreatePermintaanScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      void loadOptions();
+      void loadOptions(!hasLoadedRef.current);
     }, [loadOptions])
   );
 
@@ -115,8 +118,12 @@ export function CreatePermintaanScreen() {
   const addCustomTag = () => {
     const cleaned = customTag.trim();
     if (!cleaned) return;
-    if (!tagUrgensi.some((tag) => tag.toLowerCase() === cleaned.toLowerCase())) {
-      setTagUrgensi((current) => [...current, cleaned]);
+    const existingTag = [...TAG_PRESETS, ...tagUrgensi].find(
+      (tag) => tag.toLowerCase() === cleaned.toLowerCase()
+    );
+    const tagToAdd = existingTag ?? cleaned;
+    if (!tagUrgensi.some((tag) => tag.toLowerCase() === tagToAdd.toLowerCase())) {
+      setTagUrgensi((current) => [...current, tagToAdd]);
     }
     setCustomTag('');
     if (formError) setFormError(null);
@@ -248,7 +255,7 @@ export function CreatePermintaanScreen() {
         ) : null}
 
         {poskoId != null && !loading && error ? (
-          <ErrorState message={error} onRetry={() => void loadOptions()} />
+          <ErrorState message={error} onRetry={() => void loadOptions(true)} />
         ) : null}
 
         {poskoId != null && noMasterData ? (
