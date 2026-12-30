@@ -13,6 +13,9 @@ export default function AdminLayout() {
       hiddenScreens={[
         'create-donasi',
         'penyesuaian-stok',
+        'detail-permintaan-admin',
+        'create-pengiriman',
+        'detail-pengiriman',
         'master-kategori',
         'master-barang',
         'master-donatur',

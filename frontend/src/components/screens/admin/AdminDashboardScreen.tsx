@@ -143,7 +143,7 @@ export function AdminDashboardScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Buat Pengiriman"
-            onPress={() => router.push('/distribusi' as Href)}
+            onPress={() => router.push('/create-pengiriman' as Href)}
             style={({ pressed }) => [styles.primaryAction, pressed && styles.pressed]}>
             <Ionicons name="add-circle-outline" size={18} color={Colors.onPrimary} />
             <Text style={styles.primaryActionText}>Buat Pengiriman</Text>

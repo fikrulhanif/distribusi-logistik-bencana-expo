@@ -1,11 +1,5 @@
-import { ModulePlaceholderScreen } from '@/components/screens/ModulePlaceholderScreen';
+import { DistribusiListScreen } from '@/components/screens/admin/DistribusiListScreen';
 
-export default function AdminDistribusiScreen() {
-  return (
-    <ModulePlaceholderScreen
-      title="Distribusi"
-      description="Pantau permintaan posko, setujui atau tolak permintaan, dan kelola pengiriman logistik."
-      icon="car-outline"
-    />
-  );
+export default function AdminDistribusiRoute() {
+  return <DistribusiListScreen />;
 }
