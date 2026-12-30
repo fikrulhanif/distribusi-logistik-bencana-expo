@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 
 import { api } from '@/api/client';
+import { resolveFileUrl } from '@/api/config';
 import { getApiErrorMessage } from '@/api/errors';
 import { BrandHeader } from '@/components/BrandHeader';
 import { BackLink } from '@/components/ui/BackLink';
@@ -134,6 +135,7 @@ export function DetailPengirimanScreen() {
         return;
       }
       setKode(data);
+      void loadData(false);
     } catch (err) {
       if (activeKodeRequestRef.current !== requestId) return;
       setKode(null);
@@ -143,7 +145,7 @@ export function DetailPengirimanScreen() {
     } finally {
       if (activeKodeRequestRef.current === requestId) setKodeLoading(false);
     }
-  }, []);
+  }, [loadData]);
 
   const activePengiriman =
     pengiriman?.id === pengirimanId ? pengiriman : null;
@@ -152,6 +154,7 @@ export function DetailPengirimanScreen() {
     : null;
   const failedReported = activePengiriman?.dilaporkan_gagal_at != null;
   const canRetur = activePengiriman?.status === 'dalam_perjalanan';
+  const fotoBuktiUrl = resolveFileUrl(activePengiriman?.foto_bukti_url);
   const metodeLabel =
     activePengiriman?.metode_verifikasi === 'qr'
       ? 'QR Code'
@@ -403,11 +406,11 @@ export function DetailPengirimanScreen() {
               )}
             </View>
 
-            {activePengiriman.foto_bukti_url ? (
+            {fotoBuktiUrl ? (
               <View style={styles.card}>
                 <Text style={styles.fieldLabel}>Foto Bukti Serah-Terima</Text>
                 <Image
-                  source={{ uri: activePengiriman.foto_bukti_url }}
+                  source={{ uri: fotoBuktiUrl }}
                   style={styles.proofImage}
                   resizeMode="cover"
                   accessibilityLabel="Foto bukti serah-terima pengiriman"
@@ -415,73 +418,78 @@ export function DetailPengirimanScreen() {
               </View>
             ) : null}
 
-            <View style={styles.card}>
-              <View style={styles.pinHeader}>
-                <Text style={styles.cardTitle}>PIN Cadangan</Text>
-                <Text style={styles.helperText}>
-                  Untuk dibacakan via telepon bila HP posko bermasalah saat
-                  serah-terima.
-                </Text>
-              </View>
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={
-                  kode ? 'Sembunyikan PIN Cadangan' : 'Lihat PIN Cadangan'
-                }
-                disabled={kodeLoading}
-                onPress={handleTogglePin}
-                style={({ pressed }) => [
-                  styles.pinButton,
-                  pressed && styles.pressed,
-                  kodeLoading && styles.disabled,
-                ]}>
-                {kodeLoading ? (
-                  <ActivityIndicator size="small" color={Colors.primary} />
-                ) : (
-                  <Ionicons
-                    name={kode ? 'eye-off-outline' : 'key-outline'}
-                    size={18}
-                    color={Colors.primary}
-                  />
-                )}
-                <Text style={styles.pinButtonText}>
-                  {kode ? 'Sembunyikan PIN Cadangan' : 'Lihat PIN Cadangan'}
-                </Text>
-              </Pressable>
-
-              {kodeError ? (
-                <ErrorState
-                  message={kodeError}
-                  onRetry={() => void loadKode(activePengiriman.id)}
-                />
-              ) : null}
-
-              {kode ? (
-                <View style={styles.pinBox}>
-                  <Text style={styles.pinLabel}>PIN Cadangan 6 Digit</Text>
-                  <Text style={styles.pinValue}>
-                    {formatPin(kode.pin_verifikasi)}
+            {canRetur || activePengiriman.pin_dibuka_admin_at ? (
+              <View style={styles.card}>
+                <View style={styles.pinHeader}>
+                  <Text style={styles.cardTitle}>PIN Cadangan</Text>
+                  <Text style={styles.helperText}>
+                    Untuk dibacakan lewat telepon kepada relawan pengantar bila
+                    HP posko mati atau bermasalah saat serah-terima.
                   </Text>
-                  <Text style={styles.pinHelper}>
-                    Bacakan PIN ini hanya kepada koordinator posko tujuan.
-                    Membuka PIN tercatat pada audit gudang.
-                  </Text>
-                  {kode.qr_used_at ? (
-                    <Text style={styles.pinHelper}>
-                      QR sudah dipakai pada {formatDateTime(kode.qr_used_at)}.
-                    </Text>
-                  ) : null}
                 </View>
-              ) : null}
 
-              {activePengiriman.pin_dibuka_admin_at ? (
-                <Text style={styles.helperText}>
-                  Terakhir dibuka admin:{' '}
-                  {formatDateTime(activePengiriman.pin_dibuka_admin_at)}
-                </Text>
-              ) : null}
-            </View>
+                {canRetur ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      kode ? 'Sembunyikan PIN Cadangan' : 'Lihat PIN Cadangan'
+                    }
+                    disabled={kodeLoading}
+                    onPress={handleTogglePin}
+                    style={({ pressed }) => [
+                      styles.pinButton,
+                      pressed && styles.pressed,
+                      kodeLoading && styles.disabled,
+                    ]}>
+                    {kodeLoading ? (
+                      <ActivityIndicator size="small" color={Colors.primary} />
+                    ) : (
+                      <Ionicons
+                        name={kode ? 'eye-off-outline' : 'key-outline'}
+                        size={18}
+                        color={Colors.primary}
+                      />
+                    )}
+                    <Text style={styles.pinButtonText}>
+                      {kode ? 'Sembunyikan PIN Cadangan' : 'Lihat PIN Cadangan'}
+                    </Text>
+                  </Pressable>
+                ) : null}
+
+                {canRetur && kodeError ? (
+                  <ErrorState
+                    message={kodeError}
+                    onRetry={() => void loadKode(activePengiriman.id)}
+                  />
+                ) : null}
+
+                {canRetur && kode ? (
+                  <View style={styles.pinBox}>
+                    <Text style={styles.pinLabel}>PIN Cadangan 6 Digit</Text>
+                    <Text style={styles.pinValue}>
+                      {formatPin(kode.pin_verifikasi)}
+                    </Text>
+                    <Text style={styles.pinHelper}>
+                      Bacakan PIN ini hanya lewat telepon kepada relawan
+                      pengantar saat HP posko mati. Membuka PIN tercatat pada
+                      audit gudang.
+                    </Text>
+                    {kode.qr_used_at ? (
+                      <Text style={styles.pinHelper}>
+                        QR sudah dipakai pada {formatDateTime(kode.qr_used_at)}.
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : null}
+
+                {activePengiriman.pin_dibuka_admin_at ? (
+                  <Text style={styles.helperText}>
+                    Terakhir dibuka admin:{' '}
+                    {formatDateTime(activePengiriman.pin_dibuka_admin_at)}
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
 
             {canRetur ? (
               <Pressable

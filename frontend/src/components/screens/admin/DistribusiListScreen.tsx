@@ -231,7 +231,11 @@ export function DistribusiListScreen() {
                 accessibilityRole="button"
                 accessibilityLabel={`Tinjau detail permintaan ${item.id} dari ${item.nama_posko}`}
                 onPress={() => openDetailPermintaan(item)}
-                style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
+                style={({ pressed }) => [
+                  styles.card,
+                  styles.cardBody,
+                  pressed && styles.pressed,
+                ]}>
                 <View style={styles.cardHeader}>
                   <View style={styles.cardHeaderText}>
                     <Text style={styles.cardTitle}>Permintaan #{item.id}</Text>

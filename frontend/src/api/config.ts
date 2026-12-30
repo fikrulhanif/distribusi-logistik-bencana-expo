@@ -22,3 +22,23 @@ function resolveApiBaseUrl(): string {
 }
 
 export const API_BASE_URL = resolveApiBaseUrl();
+
+function getApiOrigin(): string {
+  const match = API_BASE_URL.match(/^(https?:\/\/[^/]+)/i);
+  if (match) return match[1];
+  return API_BASE_URL.replace(/\/api\/v1\/?$/i, '').replace(/\/+$/, '');
+}
+
+export function resolveFileUrl(
+  pathOrUrl: string | null | undefined
+): string | null {
+  const trimmed = pathOrUrl?.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+
+  const normalizedPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  if (normalizedPath === '/api/v1' || normalizedPath.startsWith('/api/v1/')) {
+    return `${getApiOrigin()}${normalizedPath}`;
+  }
+  return `${API_BASE_URL}${normalizedPath}`;
+}

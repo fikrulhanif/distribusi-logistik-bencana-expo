@@ -78,6 +78,10 @@ export function DetailPermintaanScreen() {
   useFocusEffect(
     useCallback(() => {
       void loadData(true);
+      return () => {
+        requestSeqRef.current += 1;
+        setActionError(null);
+      };
     }, [loadData])
   );
 

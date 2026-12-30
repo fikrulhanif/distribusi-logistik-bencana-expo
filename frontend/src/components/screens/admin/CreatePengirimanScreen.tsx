@@ -212,6 +212,10 @@ export function CreatePengirimanScreen() {
   useFocusEffect(
     useCallback(() => {
       void loadOptions(!hasLoadedRef.current);
+      return () => {
+        requestSeqRef.current += 1;
+        lastPrefillParamRef.current = null;
+      };
     }, [loadOptions])
   );
 
