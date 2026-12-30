@@ -25,6 +25,7 @@ import { ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { Colors, MonoFont, Radius, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
 import type { PengirimanPosko } from '@/types/posko';
+import { getPengirimanStatusMeta } from '@/utils/distribusi';
 import {
   formatDateTime,
   formatQuantity,
@@ -112,10 +113,21 @@ export function KonfirmasiPengirimanScreen() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
+  const resetFormInputs = useCallback(() => {
+    setFoto(null);
+    setQrCode(null);
+    setPinInput('');
+    setCatatanSelisih('');
+    setVerificationMethod('qr');
+    setItemQtyErrors({});
+    setFormError(null);
+  }, []);
+
   const loadData = useCallback(
     async (showLoader: boolean) => {
       const requestId = requestSeqRef.current + 1;
       requestSeqRef.current = requestId;
+      resetFormInputs();
       if (!Number.isInteger(pengirimanId) || pengirimanId <= 0) {
         setPengiriman(null);
         setError('ID pengiriman tidak valid.');
@@ -148,7 +160,7 @@ export function KonfirmasiPengirimanScreen() {
         if (requestSeqRef.current === requestId) setLoading(false);
       }
     },
-    [pengirimanId]
+    [pengirimanId, resetFormInputs]
   );
 
   useFocusEffect(
@@ -159,13 +171,17 @@ export function KonfirmasiPengirimanScreen() {
         setCameraVisible(false);
         setScannerVisible(false);
         setLaporVisible(false);
+        resetFormInputs();
       };
-    }, [loadData])
+    }, [loadData, resetFormInputs])
   );
 
   const activePengiriman =
     pengiriman?.id === pengirimanId ? pengiriman : null;
   const isActive = activePengiriman?.status === 'dalam_perjalanan';
+  const statusMeta = activePengiriman
+    ? getPengirimanStatusMeta(activePengiriman.status)
+    : null;
 
   const updateItemQty = (barangId: number, value: string) => {
     setFormItems((current) =>
@@ -269,8 +285,8 @@ export function KonfirmasiPengirimanScreen() {
         return;
       }
 
-      let latitude: number;
-      let longitude: number;
+      let latitude: number | null = null;
+      let longitude: number | null = null;
       try {
         const position = await Location.getCurrentPositionAsync({
           accuracy: Location.Accuracy.Balanced,
@@ -278,6 +294,20 @@ export function KonfirmasiPengirimanScreen() {
         latitude = position.coords.latitude;
         longitude = position.coords.longitude;
       } catch {
+        try {
+          const lastKnown = await Location.getLastKnownPositionAsync({
+            maxAge: 120000,
+          });
+          if (lastKnown) {
+            latitude = lastKnown.coords.latitude;
+            longitude = lastKnown.coords.longitude;
+          }
+        } catch {
+          // Pesan kesalahan ditangani di bawah jika koordinat tidak tersedia.
+        }
+      }
+
+      if (latitude === null || longitude === null) {
         setFormError(
           'Gagal mengambil lokasi GPS. Pastikan layanan lokasi aktif lalu coba lagi.'
         );
@@ -308,6 +338,9 @@ export function KonfirmasiPengirimanScreen() {
         formData
       );
 
+      setPengiriman(data);
+      resetFormInputs();
+
       const hasilText =
         data.status === 'terkirim_utuh'
           ? 'Semua barang diterima utuh.'
@@ -327,7 +360,8 @@ export function KonfirmasiPengirimanScreen() {
             onPress: () =>
               router.replace(`/detail-riwayat?id=${data.id}` as Href),
           },
-        ]
+        ],
+        { cancelable: false }
       );
     } catch (err) {
       const message = getApiErrorMessage(
@@ -399,24 +433,8 @@ export function KonfirmasiPengirimanScreen() {
                   </Text>
                 </View>
                 <Badge
-                  label={
-                    activePengiriman.status === 'dalam_perjalanan'
-                      ? 'Dalam Perjalanan'
-                      : activePengiriman.status === 'terkirim_utuh'
-                        ? 'Terkirim Utuh'
-                        : activePengiriman.status === 'terkirim_sebagian'
-                          ? 'Terkirim Sebagian'
-                          : 'Gagal Retur'
-                  }
-                  tone={
-                    activePengiriman.status === 'dalam_perjalanan'
-                      ? 'warning'
-                      : activePengiriman.status === 'terkirim_utuh'
-                        ? 'success'
-                        : activePengiriman.status === 'terkirim_sebagian'
-                          ? 'warning'
-                          : 'danger'
-                  }
+                  label={statusMeta?.label ?? 'Status Tidak Dikenal'}
+                  tone={statusMeta?.tone ?? 'neutral'}
                 />
               </View>
 

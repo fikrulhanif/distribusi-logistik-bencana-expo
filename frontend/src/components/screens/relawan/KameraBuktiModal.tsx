@@ -79,16 +79,30 @@ function KameraBuktiContent({
         throw new Error('Foto tidak tersedia.');
       }
 
+      let savedUri: string | null = null;
       const context = ImageManipulator.manipulate(picture.uri);
-      context.resize({ width: 1024 });
-      const rendered = await context.renderAsync();
-      const saved = await rendered.saveAsync({
-        compress: 0.7,
-        format: SaveFormat.JPEG,
-      });
+      try {
+        context.resize({ width: 1024 });
+        const rendered = await context.renderAsync();
+        try {
+          const saved = await rendered.saveAsync({
+            compress: 0.7,
+            format: SaveFormat.JPEG,
+          });
+          savedUri = saved.uri;
+        } finally {
+          rendered.release();
+        }
+      } finally {
+        context.release();
+      }
+
+      if (!savedUri) {
+        throw new Error('Foto tidak tersedia.');
+      }
 
       onCaptured({
-        uri: saved.uri,
+        uri: savedUri,
         fileName: `bukti_${pengirimanId}_${Date.now()}.jpg`,
         mimeType: 'image/jpeg',
       });
