@@ -13,9 +13,14 @@ import {
   View,
 } from 'react-native';
 
+import { alertAiFallback, requestOcrManifest } from '@/api/ai';
 import { api } from '@/api/client';
 import { getApiErrorMessage } from '@/api/errors';
 import { BrandHeader } from '@/components/BrandHeader';
+import {
+  KameraBuktiModal,
+  type BuktiFoto,
+} from '@/components/screens/relawan/KameraBuktiModal';
 import { BackLink } from '@/components/ui/BackLink';
 import { FormInput } from '@/components/ui/FormInput';
 import { SelectField, type SelectOption } from '@/components/ui/SelectField';
@@ -30,6 +35,8 @@ interface DraftItem {
   key: string;
   barangId: number | null;
   qty: string;
+  aiHint?: string | null;
+  perluPilihManual?: boolean;
 }
 
 const TIPE_LABEL: Record<TipeDonatur, string> = {
@@ -56,6 +63,12 @@ export function CreateDonasiScreen() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [idConflict, setIdConflict] = useState(false);
+
+  const [notaFoto, setNotaFoto] = useState<BuktiFoto | null>(null);
+  const [cameraVisible, setCameraVisible] = useState(false);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiDraftApplied, setAiDraftApplied] = useState(false);
+  const [aiDonaturHint, setAiDonaturHint] = useState<string | null>(null);
 
   const loadOptions = useCallback(async () => {
     setLoading(true);
@@ -169,6 +182,13 @@ export function CreateDonasiScreen() {
       if (catatan.trim()) {
         formData.append('catatan', catatan.trim());
       }
+      if (notaFoto) {
+        formData.append('foto_nota', {
+          uri: notaFoto.uri,
+          name: notaFoto.fileName,
+          type: notaFoto.mimeType,
+        } as unknown as Blob);
+      }
 
       await api.post('/donasi-masuk', formData);
 
@@ -176,6 +196,9 @@ export function CreateDonasiScreen() {
       setDonaturId(null);
       setCatatan('');
       setItems([createDraftItem()]);
+      setNotaFoto(null);
+      setAiDraftApplied(false);
+      setAiDonaturHint(null);
       setIdConflict(false);
       setSaving(false);
 
@@ -189,6 +212,53 @@ export function CreateDonasiScreen() {
       setFormError(getApiErrorMessage(err, 'Gagal menyimpan donasi masuk.'));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleNotaCaptured = async (foto: BuktiFoto) => {
+    setNotaFoto(foto);
+    setAiLoading(true);
+    setFormError(null);
+    setAiDonaturHint(null);
+    try {
+      const result = await requestOcrManifest(foto);
+      if (result.donatur_id !== null) {
+        setDonaturId(result.donatur_id);
+        setAiDonaturHint(null);
+      } else if (result.nama_donatur) {
+        setAiDonaturHint(
+          `Donatur terbaca: "${result.nama_donatur}". Pilih donatur aktif yang sesuai secara manual.`
+        );
+      }
+      if (result.catatan) {
+        setCatatan(result.catatan);
+      }
+      if (result.items.length > 0) {
+        setItems(
+          result.items.map((item) => ({
+            key: randomUUID(),
+            barangId: item.barang_id,
+            qty: String(item.qty),
+            perluPilihManual: item.perlu_pilih_manual,
+            aiHint: item.perlu_pilih_manual
+              ? `Terbaca AI: ${item.nama_barang} (${formatQuantity(item.qty)}${
+                  item.satuan ? ` ${item.satuan}` : ''
+                }). Pilih barang katalog secara manual.`
+              : null,
+          }))
+        );
+        setAiDraftApplied(true);
+      } else {
+        setAiDraftApplied(false);
+        Alert.alert(
+          'Tidak Ada Item Terbaca',
+          'Nota berhasil dipindai tetapi belum ada item dengan jumlah jelas. Silakan isi manual.'
+        );
+      }
+    } catch (err) {
+      alertAiFallback('Scan Nota AI Tidak Tersedia', err);
+    } finally {
+      setAiLoading(false);
     }
   };
 
@@ -240,6 +310,56 @@ export function CreateDonasiScreen() {
 
         {!loading && !error && !noMasterData ? (
           <>
+            <View style={styles.aiCard}>
+              <View style={styles.aiHeader}>
+                <Ionicons name="scan-outline" size={20} color={Colors.primary} />
+                <View style={styles.aiHeaderText}>
+                  <Text style={styles.aiTitle}>Pindai Nota Penerimaan (AI)</Text>
+                  <Text style={styles.aiSubtitle}>
+                    Foto surat jalan atau nota donatur untuk mengisi draf barang otomatis.
+                  </Text>
+                </View>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Scan Foto Nota (AI)"
+                disabled={saving || aiLoading}
+                onPress={() => setCameraVisible(true)}
+                style={({ pressed }) => [
+                  styles.aiButton,
+                  pressed && styles.pressed,
+                  (saving || aiLoading) && styles.disabled,
+                ]}>
+                {aiLoading ? (
+                  <>
+                    <ActivityIndicator size="small" color={Colors.primary} />
+                    <Text style={styles.aiButtonText}>Memindai Nota...</Text>
+                  </>
+                ) : (
+                  <>
+                    <Ionicons name="camera-outline" size={20} color={Colors.primary} />
+                    <Text style={styles.aiButtonText}>
+                      {notaFoto ? 'Pindai Ulang Nota (AI)' : 'Scan Foto Nota (AI)'}
+                    </Text>
+                  </>
+                )}
+              </Pressable>
+              {notaFoto ? (
+                <Text style={styles.aiFileHint} numberOfLines={1}>
+                  Foto nota terlampir: {notaFoto.fileName}
+                </Text>
+              ) : null}
+            </View>
+
+            {aiDraftApplied ? (
+              <View style={styles.aiBanner} accessibilityLiveRegion="polite">
+                <Ionicons name="alert-circle-outline" size={18} color={Colors.onWarningContainer} />
+                <Text style={styles.aiBannerText}>
+                  Draf diisi AI — periksa kembali donatur, barang, dan jumlah sebelum menyimpan.
+                </Text>
+              </View>
+            ) : null}
+
             <View style={styles.formCard}>
               <SelectField
                 label="Donatur / Instansi Pengirim"
@@ -248,6 +368,7 @@ export function CreateDonasiScreen() {
                 options={donaturOptions}
                 onSelect={(value) => {
                   setDonaturId(Number(value));
+                  setAiDonaturHint(null);
                   if (formError) setFormError(null);
                 }}
                 searchable
@@ -255,6 +376,9 @@ export function CreateDonasiScreen() {
                 searchPlaceholder="Cari nama donatur..."
                 emptyMessage="Belum ada donatur aktif."
               />
+              {aiDonaturHint ? (
+                <Text style={styles.aiItemHint}>{aiDonaturHint}</Text>
+              ) : null}
               <FormInput
                 label="Catatan (Opsional)"
                 value={catatan}
@@ -301,13 +425,23 @@ export function CreateDonasiScreen() {
                       placeholder="Pilih barang"
                       value={item.barangId}
                       options={barangOptions}
-                      onSelect={(value) => updateItem(item.key, { barangId: Number(value) })}
+                      onSelect={(value) =>
+                        updateItem(item.key, {
+                          barangId: Number(value),
+                          perluPilihManual: false,
+                          aiHint: null,
+                        })
+                      }
                       searchable
                       modalTitle={`Pilih Barang #${index + 1}`}
                       searchPlaceholder="Cari nama barang..."
                       emptyMessage="Belum ada barang aktif."
                       disabled={saving}
                     />
+
+                    {item.perluPilihManual && item.aiHint ? (
+                      <Text style={styles.aiItemHint}>{item.aiHint}</Text>
+                    ) : null}
 
                     <FormInput
                       label={`Jumlah (${barang?.satuan_dasar ?? 'satuan dasar'})`}
@@ -388,6 +522,18 @@ export function CreateDonasiScreen() {
           </>
         ) : null}
       </ScrollView>
+      <KameraBuktiModal
+        visible={cameraVisible}
+        pengirimanId={0}
+        title="Scan Foto Nota"
+        caption="Arahkan kamera ke surat jalan atau nota donasi hingga tulisan terbaca jelas."
+        fileNamePrefix="nota"
+        permissionDescription="Izin kamera diperlukan untuk memindai foto nota donasi langsung tanpa akses galeri."
+        onClose={() => setCameraVisible(false)}
+        onCaptured={(foto) => {
+          void handleNotaCaptured(foto);
+        }}
+      />
     </View>
   );
 }
@@ -552,6 +698,77 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.85,
+  },
+  aiCard: {
+    gap: Spacing.md,
+    padding: Spacing.lg,
+    borderRadius: Radius.xl,
+    borderWidth: 1,
+    borderColor: Colors.outlineVariant,
+    backgroundColor: Colors.surface,
+  },
+  aiHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: Spacing.sm,
+  },
+  aiHeaderText: {
+    flex: 1,
+    gap: 2,
+  },
+  aiTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: Colors.text,
+  },
+  aiSubtitle: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: Colors.textSecondary,
+  },
+  aiButton: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    backgroundColor: Colors.primaryContainer,
+  },
+  aiButtonText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Colors.primary,
+  },
+  aiFileHint: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+  },
+  aiBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+    borderRadius: Radius.md,
+    backgroundColor: Colors.warningContainer,
+    borderWidth: 1,
+    borderColor: Colors.statusSiaga,
+  },
+  aiBannerText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    lineHeight: 18,
+    color: Colors.onWarningContainer,
+  },
+  aiItemHint: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '600',
+    color: Colors.statusSiaga,
   },
   disabled: {
     opacity: 0.6,

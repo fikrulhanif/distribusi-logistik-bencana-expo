@@ -27,6 +27,10 @@ export interface BuktiFoto {
 interface KameraBuktiModalProps {
   visible: boolean;
   pengirimanId: number;
+  title?: string;
+  caption?: string;
+  fileNamePrefix?: string;
+  permissionDescription?: string;
   onClose: () => void;
   onCaptured: (foto: BuktiFoto) => void;
 }
@@ -34,6 +38,10 @@ interface KameraBuktiModalProps {
 export function KameraBuktiModal({
   visible,
   pengirimanId,
+  title,
+  caption,
+  fileNamePrefix,
+  permissionDescription,
   onClose,
   onCaptured,
 }: KameraBuktiModalProps) {
@@ -41,6 +49,10 @@ export function KameraBuktiModal({
   return (
     <KameraBuktiContent
       pengirimanId={pengirimanId}
+      title={title}
+      caption={caption}
+      fileNamePrefix={fileNamePrefix}
+      permissionDescription={permissionDescription}
       onClose={onClose}
       onCaptured={onCaptured}
     />
@@ -49,6 +61,10 @@ export function KameraBuktiModal({
 
 function KameraBuktiContent({
   pengirimanId,
+  title = 'Ambil Foto Bukti',
+  caption = 'Pastikan barang dan kondisi serah-terima terlihat jelas.',
+  fileNamePrefix = 'bukti',
+  permissionDescription = 'Foto bukti serah-terima wajib diambil langsung dari kamera. Aplikasi tidak menyediakan akses galeri.',
   onClose,
   onCaptured,
 }: Omit<KameraBuktiModalProps, 'visible'>) {
@@ -103,7 +119,7 @@ function KameraBuktiContent({
 
       onCaptured({
         uri: savedUri,
-        fileName: `bukti_${pengirimanId}_${Date.now()}.jpg`,
+        fileName: `${fileNamePrefix}_${pengirimanId}_${Date.now()}.jpg`,
         mimeType: 'image/jpeg',
       });
       onClose();
@@ -123,7 +139,7 @@ function KameraBuktiContent({
       <View style={styles.screen}>
         <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
           <View style={styles.header}>
-            <Text style={styles.headerTitle}>Ambil Foto Bukti</Text>
+            <Text style={styles.headerTitle}>{title}</Text>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Tutup kamera"
@@ -151,8 +167,7 @@ function KameraBuktiContent({
               </View>
               <Text style={styles.permissionTitle}>Izin Kamera Diperlukan</Text>
               <Text style={styles.permissionText}>
-                Foto bukti serah-terima wajib diambil langsung dari kamera.
-                Aplikasi tidak menyediakan akses galeri.
+                {permissionDescription}
               </Text>
               <Pressable
                 accessibilityRole="button"
@@ -191,7 +206,7 @@ function KameraBuktiContent({
                   </View>
                 ) : (
                   <Text style={styles.caption}>
-                    Pastikan barang dan kondisi serah-terima terlihat jelas.
+                    {caption}
                   </Text>
                 )}
 

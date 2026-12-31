@@ -13,6 +13,7 @@ import {
   View,
 } from 'react-native';
 
+import { alertAiFallback, requestParseMessage } from '@/api/ai';
 import { api } from '@/api/client';
 import { getApiErrorMessage } from '@/api/errors';
 import { BrandHeader } from '@/components/BrandHeader';
@@ -30,6 +31,8 @@ interface DraftItem {
   key: string;
   barangId: number | null;
   qty: string;
+  aiHint?: string | null;
+  perluPilihManual?: boolean;
 }
 
 const TAG_PRESETS = ['Air Bersih', 'Pangan', 'Kesehatan', 'Sanitasi', 'Hunian'];
@@ -57,6 +60,11 @@ export function CreatePermintaanScreen() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [idConflict, setIdConflict] = useState(false);
+
+  const [aiExpanded, setAiExpanded] = useState(true);
+  const [aiMessageText, setAiMessageText] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiDraftApplied, setAiDraftApplied] = useState(false);
 
   const loadOptions = useCallback(async (showLoader: boolean) => {
     if (showLoader) setLoading(true);
@@ -140,8 +148,61 @@ export function CreatePermintaanScreen() {
     setTagUrgensi([]);
     setCustomTag('');
     setItems([createDraftItem()]);
+    setAiMessageText('');
+    setAiDraftApplied(false);
     setIdConflict(false);
     setFormError(null);
+  };
+
+  const handleExtractAi = async () => {
+    if (aiLoading || saving) return;
+    const cleaned = aiMessageText.trim();
+    if (!cleaned) {
+      Alert.alert(
+        'Pesan Kosong',
+        'Tempel isi pesan darurat terlebih dahulu sebelum mengekstrak draf.'
+      );
+      return;
+    }
+    setAiLoading(true);
+    setFormError(null);
+    try {
+      const result = await requestParseMessage(cleaned);
+      if (result.catatan_lapangan) {
+        setCatatan(result.catatan_lapangan);
+      }
+      if (result.tag_urgensi.length > 0) {
+        setTagUrgensi((current) => {
+          const merged = [...current];
+          for (const tag of result.tag_urgensi) {
+            if (!merged.some((item) => item.toLowerCase() === tag.toLowerCase())) {
+              merged.push(tag);
+            }
+          }
+          return merged;
+        });
+      }
+      if (result.items.length > 0) {
+        setItems(
+          result.items.map((item) => ({
+            key: randomUUID(),
+            barangId: item.barang_id,
+            qty: String(item.qty),
+            perluPilihManual: item.perlu_pilih_manual,
+            aiHint: item.perlu_pilih_manual
+              ? `Terbaca AI: ${item.nama_barang} (${formatQuantity(item.qty)}${
+                  item.satuan ? ` ${item.satuan}` : ''
+                }). Pilih barang katalog secara manual.`
+              : null,
+          }))
+        );
+      }
+      setAiDraftApplied(true);
+    } catch (err) {
+      alertAiFallback('Ekstraksi AI Tidak Tersedia', err);
+    } finally {
+      setAiLoading(false);
+    }
   };
 
   const handleSubmit = async () => {
@@ -268,6 +329,69 @@ export function CreatePermintaanScreen() {
 
         {poskoId != null && !loading && !error && !noMasterData ? (
           <>
+            <View style={styles.aiCard}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Toggle Ekstrak dari Pesan WhatsApp (AI)"
+                onPress={() => setAiExpanded((current) => !current)}
+                style={styles.aiToggleRow}>
+                <View style={styles.aiTitleRow}>
+                  <Ionicons name="sparkles-outline" size={20} color={Colors.primary} />
+                  <Text style={styles.aiTitle}>Ekstrak dari Pesan WhatsApp (AI)</Text>
+                </View>
+                <Ionicons
+                  name={aiExpanded ? 'chevron-up' : 'chevron-down'}
+                  size={20}
+                  color={Colors.textSecondary}
+                />
+              </Pressable>
+
+              {aiExpanded ? (
+                <View style={styles.aiBody}>
+                  <FormInput
+                    label="Tempel Pesan Darurat"
+                    value={aiMessageText}
+                    onChangeText={setAiMessageText}
+                    placeholder="Contoh: Pengungsi bertambah, butuh 100 kg beras, 120 liter air mineral..."
+                    multiline
+                    maxLength={2000}
+                    editable={!saving && !aiLoading}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Ekstrak Draf AI"
+                    disabled={saving || aiLoading}
+                    onPress={() => void handleExtractAi()}
+                    style={({ pressed }) => [
+                      styles.aiButton,
+                      pressed && styles.pressed,
+                      (saving || aiLoading) && styles.disabled,
+                    ]}>
+                    {aiLoading ? (
+                      <>
+                        <ActivityIndicator size="small" color={Colors.primary} />
+                        <Text style={styles.aiButtonText}>Mengekstrak Draf...</Text>
+                      </>
+                    ) : (
+                      <>
+                        <Ionicons name="sparkles-outline" size={18} color={Colors.primary} />
+                        <Text style={styles.aiButtonText}>Ekstrak Draf AI</Text>
+                      </>
+                    )}
+                  </Pressable>
+                </View>
+              ) : null}
+            </View>
+
+            {aiDraftApplied ? (
+              <View style={styles.aiBanner} accessibilityLiveRegion="polite">
+                <Ionicons name="alert-circle-outline" size={18} color={Colors.onWarningContainer} />
+                <Text style={styles.aiBannerText}>
+                  Draf diisi AI — periksa kembali sebelum mengirim.
+                </Text>
+              </View>
+            ) : null}
+
             <View style={styles.formCard}>
               <FormInput
                 label="Catatan Lapangan (Opsional)"
@@ -376,13 +500,23 @@ export function CreatePermintaanScreen() {
                       placeholder="Pilih barang"
                       value={item.barangId}
                       options={barangOptions}
-                      onSelect={(value) => updateItem(item.key, { barangId: Number(value) })}
+                      onSelect={(value) =>
+                        updateItem(item.key, {
+                          barangId: Number(value),
+                          perluPilihManual: false,
+                          aiHint: null,
+                        })
+                      }
                       searchable
                       modalTitle={`Pilih Barang #${index + 1}`}
                       searchPlaceholder="Cari nama barang..."
                       emptyMessage="Belum ada barang aktif."
                       disabled={saving}
                     />
+
+                    {item.perluPilihManual && item.aiHint ? (
+                      <Text style={styles.aiItemHint}>{item.aiHint}</Text>
+                    ) : null}
 
                     <FormInput
                       label={`Jumlah Diminta (${barang?.satuan_dasar ?? 'satuan dasar'})`}
@@ -690,6 +824,76 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.85,
+  },
+  aiCard: {
+    gap: Spacing.sm,
+    padding: Spacing.lg,
+    borderRadius: Radius.xl,
+    borderWidth: 1,
+    borderColor: Colors.outlineVariant,
+    backgroundColor: Colors.surface,
+  },
+  aiToggleRow: {
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+  },
+  aiTitleRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  aiTitle: {
+    flex: 1,
+    fontSize: 16,
+    fontWeight: '700',
+    color: Colors.text,
+  },
+  aiBody: {
+    gap: Spacing.md,
+  },
+  aiButton: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    backgroundColor: Colors.primaryContainer,
+  },
+  aiButtonText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Colors.primary,
+  },
+  aiBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+    borderRadius: Radius.md,
+    backgroundColor: Colors.warningContainer,
+    borderWidth: 1,
+    borderColor: Colors.statusSiaga,
+  },
+  aiBannerText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    lineHeight: 18,
+    color: Colors.onWarningContainer,
+  },
+  aiItemHint: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '600',
+    color: Colors.statusSiaga,
   },
   disabled: {
     opacity: 0.6,

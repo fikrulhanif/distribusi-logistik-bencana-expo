@@ -15,6 +15,7 @@ import {
   View,
 } from 'react-native';
 
+import { alertAiFallback, requestVerifyProof } from '@/api/ai';
 import { api } from '@/api/client';
 import { getApiErrorMessage } from '@/api/errors';
 import { BrandHeader } from '@/components/BrandHeader';
@@ -24,6 +25,7 @@ import { FormInput } from '@/components/ui/FormInput';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { Colors, MonoFont, Radius, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
+import type { VerifyProofResponse } from '@/types/ai';
 import type { PengirimanPosko } from '@/types/posko';
 import { getPengirimanStatusMeta } from '@/utils/distribusi';
 import {
@@ -102,6 +104,8 @@ export function KonfirmasiPengirimanScreen() {
 
   const [foto, setFoto] = useState<BuktiFoto | null>(null);
   const [cameraVisible, setCameraVisible] = useState(false);
+  const [verifyLoading, setVerifyLoading] = useState(false);
+  const [verifyResult, setVerifyResult] = useState<VerifyProofResponse | null>(null);
 
   const [verificationMethod, setVerificationMethod] =
     useState<MetodeVerifikasi>('qr');
@@ -115,6 +119,7 @@ export function KonfirmasiPengirimanScreen() {
 
   const resetFormInputs = useCallback(() => {
     setFoto(null);
+    setVerifyResult(null);
     setQrCode(null);
     setPinInput('');
     setCatatanSelisih('');
@@ -377,6 +382,19 @@ export function KonfirmasiPengirimanScreen() {
       }
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleVerifyPhoto = async () => {
+    if (!activePengiriman || !foto || verifyLoading || saving) return;
+    setVerifyLoading(true);
+    try {
+      const result = await requestVerifyProof(activePengiriman.id, foto);
+      setVerifyResult(result);
+    } catch (err) {
+      alertAiFallback('Pemeriksaan Foto AI Tidak Tersedia', err);
+    } finally {
+      setVerifyLoading(false);
     }
   };
 
@@ -647,12 +665,12 @@ export function KonfirmasiPengirimanScreen() {
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel="Ambil Ulang Foto Kamera"
-                        disabled={saving}
+                        disabled={saving || verifyLoading}
                         onPress={() => setCameraVisible(true)}
                         style={({ pressed }) => [
                           styles.secondaryButton,
                           pressed && styles.pressed,
-                          saving && styles.disabled,
+                          (saving || verifyLoading) && styles.disabled,
                         ]}>
                         <Ionicons
                           name="camera-outline"
@@ -663,6 +681,92 @@ export function KonfirmasiPengirimanScreen() {
                           Ambil Ulang Foto Kamera
                         </Text>
                       </Pressable>
+
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Periksa Kelayakan Foto (AI)"
+                        disabled={saving || verifyLoading}
+                        onPress={() => void handleVerifyPhoto()}
+                        style={({ pressed }) => [
+                          styles.aiCheckButton,
+                          pressed && styles.pressed,
+                          (saving || verifyLoading) && styles.disabled,
+                        ]}>
+                        {verifyLoading ? (
+                          <>
+                            <ActivityIndicator size="small" color={Colors.primary} />
+                            <Text style={styles.aiCheckButtonText}>
+                              Memeriksa Foto...
+                            </Text>
+                          </>
+                        ) : (
+                          <>
+                            <Ionicons
+                              name="sparkles-outline"
+                              size={18}
+                              color={Colors.primary}
+                            />
+                            <Text style={styles.aiCheckButtonText}>
+                              Periksa Kelayakan Foto (AI)
+                            </Text>
+                          </>
+                        )}
+                      </Pressable>
+
+                      {verifyResult ? (
+                        <View
+                          style={[
+                            styles.aiResultBox,
+                            verifyResult.is_valid_proof
+                              ? styles.aiResultValid
+                              : styles.aiResultWarning,
+                          ]}>
+                          <View style={styles.aiResultHeader}>
+                            <Ionicons
+                              name={
+                                verifyResult.is_valid_proof
+                                  ? 'checkmark-circle-outline'
+                                  : 'alert-circle-outline'
+                              }
+                              size={18}
+                              color={
+                                verifyResult.is_valid_proof
+                                  ? Colors.onSuccessContainer
+                                  : Colors.onWarningContainer
+                              }
+                            />
+                            <Text
+                              style={[
+                                styles.aiResultTitle,
+                                verifyResult.is_valid_proof
+                                  ? styles.aiResultTextValid
+                                  : styles.aiResultTextWarning,
+                              ]}>
+                              {verifyResult.is_valid_proof
+                                ? 'Foto Tampak Sesuai'
+                                : 'Foto Perlu Diperiksa'}
+                            </Text>
+                          </View>
+                          <Text
+                            style={[
+                              styles.aiResultDesc,
+                              verifyResult.is_valid_proof
+                                ? styles.aiResultTextValid
+                                : styles.aiResultTextWarning,
+                            ]}>
+                            {verifyResult.ringkasan_deteksi}
+                          </Text>
+                          {verifyResult.alasan ? (
+                            <Text
+                              style={[
+                                styles.aiResultDesc,
+                                styles.aiResultTextWarning,
+                              ]}>
+                              Alasan: {verifyResult.alasan}
+                            </Text>
+                          ) : null}
+                        </View>
+                      ) : null}
                     </>
                   ) : (
                     <>
@@ -900,6 +1004,7 @@ export function KonfirmasiPengirimanScreen() {
             onClose={() => setCameraVisible(false)}
             onCaptured={(captured) => {
               setFoto(captured);
+              setVerifyResult(null);
               if (formError) setFormError(null);
             }}
           />
@@ -1286,6 +1391,55 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.85,
+  },
+  aiCheckButton: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.outlineVariant,
+    backgroundColor: Colors.surfaceLow,
+  },
+  aiCheckButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.primary,
+  },
+  aiResultBox: {
+    gap: Spacing.xs,
+    padding: Spacing.md,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+  },
+  aiResultValid: {
+    backgroundColor: Colors.successContainer,
+    borderColor: Colors.statusAman,
+  },
+  aiResultWarning: {
+    backgroundColor: Colors.warningContainer,
+    borderColor: Colors.statusSiaga,
+  },
+  aiResultHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+  },
+  aiResultTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  aiResultDesc: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  aiResultTextValid: {
+    color: Colors.onSuccessContainer,
+  },
+  aiResultTextWarning: {
+    color: Colors.onWarningContainer,
   },
   disabled: {
     opacity: 0.6,
