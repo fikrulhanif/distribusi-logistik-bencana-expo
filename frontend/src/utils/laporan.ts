@@ -95,8 +95,8 @@ export function getMutasiTipeMeta(tipe: string): {
   switch (tipe) {
     case 'masuk':
       return { label: 'Masuk', tone: 'success' };
-    case 'keluar':
-      return { label: 'Keluar', tone: 'primary' };
+    case 'keluar_kirim':
+      return { label: 'Keluar Kirim', tone: 'primary' };
     case 'retur':
       return { label: 'Retur', tone: 'warning' };
     case 'penyesuaian':
@@ -118,6 +118,7 @@ export function getReferensiLabel(tipe: string, id: number | null): string {
   const labels: Record<string, string> = {
     donasi: 'Donasi',
     donasi_masuk: 'Donasi',
+    transaksi_masuk: 'Donasi Masuk',
     pengiriman: 'Pengiriman',
     penyesuaian: 'Penyesuaian',
     retur: 'Retur',

@@ -325,30 +325,45 @@ export function LaporanAdminScreen() {
         ) : null}
 
         {ringkasan ? (
-          <View style={styles.kpiGrid}>
-            <View style={styles.kpiCard}>
-              <Text style={styles.kpiVal}>{ringkasan.total_pengiriman}</Text>
-              <Text style={styles.kpiLabel}>Total Kirim</Text>
+          <>
+            <View style={styles.kpiGrid}>
+              <View style={styles.kpiCard}>
+                <Text style={styles.kpiVal}>{ringkasan.total_pengiriman}</Text>
+                <Text style={styles.kpiLabel}>Total Kirim</Text>
+              </View>
+              <View style={styles.kpiCard}>
+                <Text style={[styles.kpiVal, { color: Colors.statusSiaga }]}>
+                  {ringkasan.dalam_perjalanan}
+                </Text>
+                <Text style={styles.kpiLabel}>Berjalan</Text>
+              </View>
+              <View style={styles.kpiCard}>
+                <Text style={[styles.kpiVal, { color: Colors.statusAman }]}>
+                  {ringkasan.terkirim_utuh}
+                </Text>
+                <Text style={styles.kpiLabel}>Utuh</Text>
+              </View>
+              <View style={styles.kpiCard}>
+                <Text style={[styles.kpiVal, { color: Colors.statusMendesak }]}>
+                  {ringkasan.gagal_retur}
+                </Text>
+                <Text style={styles.kpiLabel}>Retur</Text>
+              </View>
             </View>
-            <View style={styles.kpiCard}>
-              <Text style={[styles.kpiVal, { color: Colors.statusSiaga }]}>
-                {ringkasan.dalam_perjalanan}
-              </Text>
-              <Text style={styles.kpiLabel}>Berjalan</Text>
-            </View>
-            <View style={styles.kpiCard}>
-              <Text style={[styles.kpiVal, { color: Colors.statusAman }]}>
-                {ringkasan.terkirim_utuh}
-              </Text>
-              <Text style={styles.kpiLabel}>Utuh</Text>
-            </View>
-            <View style={styles.kpiCard}>
-              <Text style={[styles.kpiVal, { color: Colors.statusMendesak }]}>
-                {ringkasan.gagal_retur}
-              </Text>
-              <Text style={styles.kpiLabel}>Retur</Text>
-            </View>
-          </View>
+            {ringkasan.terkirim_sebagian > 0 ? (
+              <View style={styles.kpiNote}>
+                <Ionicons
+                  name="information-circle-outline"
+                  size={14}
+                  color={Colors.onWarningContainer}
+                />
+                <Text style={styles.kpiNoteText}>
+                  {ringkasan.terkirim_sebagian} kiriman terkirim sebagian
+                  (terpisah dari kartu Utuh/Retur).
+                </Text>
+              </View>
+            ) : null}
+          </>
         ) : null}
 
         {/* Card 1: Rasio Pemenuhan Posko */}
@@ -828,6 +843,22 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "600",
     color: Colors.textSecondary,
+  },
+  kpiNote: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.xs,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+    borderRadius: Radius.lg,
+    backgroundColor: Colors.warningContainer,
+  },
+  kpiNoteText: {
+    flex: 1,
+    fontSize: 11,
+    lineHeight: 16,
+    fontWeight: "600",
+    color: Colors.onWarningContainer,
   },
   card: {
     gap: Spacing.md,

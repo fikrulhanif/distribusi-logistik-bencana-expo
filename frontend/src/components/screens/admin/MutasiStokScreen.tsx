@@ -221,14 +221,7 @@ export function MutasiStokScreen() {
                 item.tipe === 'masuk' ||
                 item.tipe === 'retur' ||
                 (item.tipe === 'penyesuaian' && item.qty > 0);
-              const sign =
-                item.tipe === 'masuk' || item.tipe === 'retur'
-                  ? '+'
-                  : item.tipe === 'keluar' || item.tipe === 'selisih'
-                    ? '-'
-                    : item.qty > 0
-                      ? '+'
-                      : '';
+              const sign = isPositive ? '+' : '-';
 
               return (
                 <View key={item.id} style={styles.card}>

@@ -4,7 +4,7 @@ export type { StokRealtimeItem, StokRealtimeResponse };
 
 export type MutasiStokTipe =
   | 'masuk'
-  | 'keluar'
+  | 'keluar_kirim'
   | 'retur'
   | 'penyesuaian'
   | 'selisih';
