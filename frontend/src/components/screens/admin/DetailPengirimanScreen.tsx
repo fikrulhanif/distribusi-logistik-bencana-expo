@@ -34,6 +34,7 @@ import {
   formatTimeWib,
 } from '@/utils/format';
 import { getHeaderSubtitle } from '@/utils/user';
+import { exportSuratJalanPdf } from '@/utils/pdf';
 
 import { ReturPengirimanModal } from './ReturPengirimanModal';
 
@@ -68,6 +69,7 @@ export function DetailPengirimanScreen() {
   const [kode, setKode] = useState<KodePengiriman | null>(null);
   const [kodeLoading, setKodeLoading] = useState(false);
   const [kodeError, setKodeError] = useState<string | null>(null);
+  const [printingPdf, setPrintingPdf] = useState(false);
 
   const requestSeqRef = useRef(0);
   const activeKodeRequestRef = useRef(0);
@@ -177,6 +179,21 @@ export function DetailPengirimanScreen() {
       return;
     }
     void loadKode(activePengiriman.id);
+  };
+
+  const handlePrintPdf = async () => {
+    if (!activePengiriman || printingPdf) return;
+    setPrintingPdf(true);
+    try {
+      await exportSuratJalanPdf(activePengiriman.id);
+    } catch (err) {
+      Alert.alert(
+        'Gagal Mencetak PDF',
+        getApiErrorMessage(err, 'Tidak dapat membuat Surat Jalan PDF saat ini.')
+      );
+    } finally {
+      setPrintingPdf(false);
+    }
   };
 
   const handleReturSuccess = (updated: PengirimanPosko) => {
@@ -491,6 +508,32 @@ export function DetailPengirimanScreen() {
               </View>
             ) : null}
 
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Cetak Surat Jalan PDF"
+              disabled={printingPdf}
+              onPress={() => void handlePrintPdf()}
+              style={({ pressed }) => [
+                styles.printButton,
+                pressed && styles.pressed,
+                printingPdf && styles.disabled,
+              ]}>
+              {printingPdf ? (
+                <ActivityIndicator size="small" color={Colors.primary} />
+              ) : (
+                <Ionicons
+                  name="document-text-outline"
+                  size={20}
+                  color={Colors.primary}
+                />
+              )}
+              <Text style={styles.printButtonText}>
+                {printingPdf
+                  ? 'Menyiapkan Surat Jalan...'
+                  : 'Cetak Surat Jalan (PDF)'}
+              </Text>
+            </Pressable>
+
             {canRetur ? (
               <Pressable
                 accessibilityRole="button"
@@ -786,6 +829,22 @@ const styles = StyleSheet.create({
     lineHeight: 17,
     color: Colors.textSecondary,
     textAlign: 'center',
+  },
+  printButton: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    backgroundColor: Colors.primaryContainer,
+  },
+  printButtonText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: Colors.primary,
   },
   returButton: {
     minHeight: 52,

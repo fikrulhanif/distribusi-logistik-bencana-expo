@@ -1,6 +1,6 @@
-import { Ionicons } from '@expo/vector-icons';
-import * as Clipboard from 'expo-clipboard';
-import { useState } from 'react';
+import { Ionicons } from "@expo/vector-icons";
+import * as Clipboard from "expo-clipboard";
+import { useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -8,86 +8,91 @@ import {
   StyleSheet,
   Text,
   View,
-} from 'react-native';
+} from "react-native";
 
-import { alertAiFallback, requestSummarizeNotes } from '@/api/ai';
-import { Colors, Radius, Spacing } from '@/constants/theme';
-import type { SummarizeNotesResponse } from '@/types/ai';
+import { alertAiFallback, requestSummarizeNotes } from "@/api/ai";
+import { Colors, Radius, Spacing } from "@/constants/theme";
+import type { SummarizeNotesResponse } from "@/types/ai";
+import {
+  LAPORAN_PERIOD_OPTIONS,
+  getPeriodDateRange,
+  type LaporanPeriodKey,
+} from "@/utils/laporan";
 
-type PeriodKey = 'today' | '7d' | '30d';
-
-const PERIOD_OPTIONS: { key: PeriodKey; label: string; days: number }[] = [
-  { key: 'today', label: 'Hari Ini', days: 0 },
-  { key: '7d', label: '7 Hari', days: 6 },
-  { key: '30d', label: '30 Hari', days: 29 },
-];
-
-function getWibDateString(offsetDays = 0): string {
-  const target = new Date(Date.now() + offsetDays * 86_400_000);
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Jakarta',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(target);
-  const year = parts.find((part) => part.type === 'year')?.value ?? '2026';
-  const month = parts.find((part) => part.type === 'month')?.value ?? '01';
-  const day = parts.find((part) => part.type === 'day')?.value ?? '01';
-  return `${year}-${month}-${day}`;
+interface RingkasanSituasiAiCardProps {
+  startDate?: string;
+  endDate?: string;
+  onSummaryChange?: (summary: SummarizeNotesResponse | null) => void;
 }
 
 function buildWhatsAppText(summary: SummarizeNotesResponse): string {
   const lines: string[] = [
     `*Ringkasan Situasi LogiSiaga*`,
     `Periode: ${summary.start_date} s.d. ${summary.end_date} (WIB)`,
-    '',
+    "",
     summary.ringkasan_situasi,
   ];
   if (summary.prioritas_utama.length > 0) {
-    lines.push('', '*Prioritas Utama:*');
+    lines.push("", "*Prioritas Utama:*");
     for (const item of summary.prioritas_utama) {
       lines.push(`• ${item}`);
     }
   }
   if (summary.rekomendasi_aksi.length > 0) {
-    lines.push('', '*Rekomendasi Aksi:*');
+    lines.push("", "*Rekomendasi Aksi:*");
     for (const item of summary.rekomendasi_aksi) {
       lines.push(`• ${item}`);
     }
   }
-  return lines.join('\n');
+  return lines.join("\n");
 }
 
-export function RingkasanSituasiAiCard() {
-  const [period, setPeriod] = useState<PeriodKey>('7d');
+export function RingkasanSituasiAiCard({
+  startDate: controlledStartDate,
+  endDate: controlledEndDate,
+  onSummaryChange,
+}: RingkasanSituasiAiCardProps = {}) {
+  const isControlled = Boolean(controlledStartDate && controlledEndDate);
+  const [period, setPeriod] = useState<LaporanPeriodKey>("7d");
   const [loading, setLoading] = useState(false);
   const [summary, setSummary] = useState<SummarizeNotesResponse | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const selectedPeriod =
-    PERIOD_OPTIONS.find((item) => item.key === period) ?? PERIOD_OPTIONS[1];
+  const range = isControlled
+    ? { startDate: controlledStartDate!, endDate: controlledEndDate! }
+    : getPeriodDateRange(period);
+
+  const activeSummary =
+    summary &&
+    summary.start_date === range.startDate &&
+    summary.end_date === range.endDate
+      ? summary
+      : null;
+  const isCopied = copied && activeSummary !== null;
 
   const handleGenerate = async () => {
     if (loading) return;
     setLoading(true);
     setCopied(false);
     try {
-      const endDate = getWibDateString(0);
-      const startDate = getWibDateString(-selectedPeriod.days);
-      const result = await requestSummarizeNotes(startDate, endDate);
+      const result = await requestSummarizeNotes(
+        range.startDate,
+        range.endDate,
+      );
       setSummary(result);
+      onSummaryChange?.(result);
     } catch (err) {
-      alertAiFallback('Ringkasan AI Tidak Tersedia', err);
+      alertAiFallback("Ringkasan AI Tidak Tersedia", err);
     } finally {
       setLoading(false);
     }
   };
 
   const handleCopy = async () => {
-    if (!summary) return;
-    await Clipboard.setStringAsync(buildWhatsAppText(summary));
+    if (!activeSummary) return;
+    await Clipboard.setStringAsync(buildWhatsAppText(activeSummary));
     setCopied(true);
-    Alert.alert('Tersalin', 'Ringkasan situasi siap ditempel ke WhatsApp.');
+    Alert.alert("Tersalin", "Ringkasan situasi siap ditempel ke WhatsApp.");
   };
 
   return (
@@ -106,58 +111,66 @@ export function RingkasanSituasiAiCard() {
             styles.generateButton,
             pressed && styles.pressed,
             loading && styles.disabled,
-          ]}>
+          ]}
+        >
           {loading ? (
             <ActivityIndicator size="small" color={Colors.primary} />
           ) : (
             <Ionicons name="refresh-outline" size={16} color={Colors.primary} />
           )}
           <Text style={styles.generateButtonText}>
-            {loading ? 'Memproses...' : 'Buat Ringkasan AI'}
+            {loading ? "Memproses..." : "Buat Ringkasan AI"}
           </Text>
         </Pressable>
       </View>
 
-      <View style={styles.chipRow}>
-        {PERIOD_OPTIONS.map((option) => {
-          const selected = option.key === period;
-          return (
-            <Pressable
-              key={option.key}
-              accessibilityRole="button"
-              accessibilityLabel={`Periode ${option.label}`}
-              accessibilityState={{ selected }}
-              disabled={loading}
-              onPress={() => setPeriod(option.key)}
-              style={({ pressed }) => [
-                styles.periodChip,
-                selected && styles.periodChipSelected,
-                pressed && styles.pressed,
-              ]}>
-              <Text
-                style={[
-                  styles.periodChipText,
-                  selected && styles.periodChipTextSelected,
-                ]}>
-                {option.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      {!isControlled ? (
+        <View style={styles.chipRow}>
+          {LAPORAN_PERIOD_OPTIONS.map((option) => {
+            const selected = option.key === period;
+            return (
+              <Pressable
+                key={option.key}
+                accessibilityRole="button"
+                accessibilityLabel={`Periode ${option.label}`}
+                accessibilityState={{ selected }}
+                disabled={loading}
+                onPress={() => setPeriod(option.key)}
+                style={({ pressed }) => [
+                  styles.periodChip,
+                  selected && styles.periodChipSelected,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.periodChipText,
+                    selected && styles.periodChipTextSelected,
+                  ]}
+                >
+                  {option.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
 
-      {summary ? (
+      {activeSummary ? (
         <>
           <View style={styles.summaryBox}>
             <Text style={styles.metaText}>
-              Periode {summary.start_date} s.d. {summary.end_date} (WIB)
+              Periode {activeSummary.start_date} s.d. {activeSummary.end_date}{" "}
+              (WIB)
             </Text>
-            <Text style={styles.bodyText}>{summary.ringkasan_situasi}</Text>
+            <Text style={styles.bodyText}>
+              {activeSummary.ringkasan_situasi}
+            </Text>
 
-            {summary.prioritas_utama.length > 0 ? (
+            {activeSummary.prioritas_utama.length > 0 ? (
               <View style={styles.listSection}>
                 <Text style={styles.sectionTitle}>Prioritas Utama</Text>
-                {summary.prioritas_utama.map((item, index) => (
+                {activeSummary.prioritas_utama.map((item, index) => (
                   <View key={`p-${index}`} style={styles.bulletRow}>
                     <Text style={styles.bulletDot}>•</Text>
                     <Text style={styles.bulletText}>{item}</Text>
@@ -166,10 +179,10 @@ export function RingkasanSituasiAiCard() {
               </View>
             ) : null}
 
-            {summary.rekomendasi_aksi.length > 0 ? (
+            {activeSummary.rekomendasi_aksi.length > 0 ? (
               <View style={styles.listSection}>
                 <Text style={styles.sectionTitle}>Rekomendasi Aksi</Text>
-                {summary.rekomendasi_aksi.map((item, index) => (
+                {activeSummary.rekomendasi_aksi.map((item, index) => (
                   <View key={`r-${index}`} style={styles.bulletRow}>
                     <Text style={styles.bulletDot}>•</Text>
                     <Text style={styles.bulletText}>{item}</Text>
@@ -183,22 +196,26 @@ export function RingkasanSituasiAiCard() {
             accessibilityRole="button"
             accessibilityLabel="Salin untuk WhatsApp"
             onPress={() => void handleCopy()}
-            style={({ pressed }) => [styles.copyButton, pressed && styles.pressed]}>
+            style={({ pressed }) => [
+              styles.copyButton,
+              pressed && styles.pressed,
+            ]}
+          >
             <Ionicons
-              name={copied ? 'checkmark-outline' : 'copy-outline'}
+              name={isCopied ? "checkmark-outline" : "copy-outline"}
               size={18}
               color={Colors.primary}
             />
             <Text style={styles.copyButtonText}>
-              {copied ? 'Tersalin ke Clipboard' : 'Salin untuk WhatsApp'}
+              {isCopied ? "Tersalin ke Clipboard" : "Salin untuk WhatsApp"}
             </Text>
           </Pressable>
         </>
       ) : (
         <View style={styles.emptyBox}>
           <Text style={styles.emptyText}>
-            Pilih periode lalu tekan Buat Ringkasan AI untuk merangkum kondisi posko,
-            stok gudang kritis, dan distribusi secara otomatis.
+            Pilih periode lalu tekan Buat Ringkasan AI untuk merangkum kondisi
+            posko, stok gudang kritis, dan distribusi secara otomatis.
           </Text>
         </View>
       )}
@@ -216,27 +233,27 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.surface,
   },
   headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     gap: Spacing.sm,
-    flexWrap: 'wrap',
+    flexWrap: "wrap",
   },
   titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: Spacing.xs,
   },
   title: {
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: "700",
     color: Colors.text,
   },
   generateButton: {
     minHeight: 48,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     gap: Spacing.xs,
     paddingHorizontal: Spacing.md,
     borderRadius: Radius.lg,
@@ -246,17 +263,17 @@ const styles = StyleSheet.create({
   },
   generateButtonText: {
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: "700",
     color: Colors.primary,
   },
   chipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
+    flexDirection: "row",
+    flexWrap: "wrap",
     gap: Spacing.sm,
   },
   periodChip: {
     minHeight: 48,
-    justifyContent: 'center',
+    justifyContent: "center",
     paddingHorizontal: Spacing.md,
     borderRadius: Radius.full,
     borderWidth: 1,
@@ -269,7 +286,7 @@ const styles = StyleSheet.create({
   },
   periodChipText: {
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: "600",
     color: Colors.textSecondary,
   },
   periodChipTextSelected: {
@@ -283,9 +300,9 @@ const styles = StyleSheet.create({
   },
   metaText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: "600",
     color: Colors.textSecondary,
-    fontVariant: ['tabular-nums'],
+    fontVariant: ["tabular-nums"],
   },
   bodyText: {
     fontSize: 14,
@@ -298,12 +315,12 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: "700",
     color: Colors.primary,
   },
   bulletRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
+    flexDirection: "row",
+    alignItems: "flex-start",
     gap: Spacing.xs,
   },
   bulletDot: {
@@ -319,9 +336,9 @@ const styles = StyleSheet.create({
   },
   copyButton: {
     minHeight: 48,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     gap: Spacing.sm,
     borderRadius: Radius.lg,
     borderWidth: 1,
@@ -330,7 +347,7 @@ const styles = StyleSheet.create({
   },
   copyButtonText: {
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: "700",
     color: Colors.primary,
   },
   emptyBox: {
