@@ -203,6 +203,22 @@ def _build_candidates(
     *, multimodal: bool
 ) -> list[_ProviderCandidate]:
     candidates: list[_ProviderCandidate] = []
+    seen: set[tuple[str, str, str]] = set()
+
+    def _add(provider: AiProvider, api_key: str, model: str, label: str) -> None:
+        key = (provider, api_key, model)
+        if key in seen:
+            return
+        seen.add(key)
+        candidates.append(
+            _ProviderCandidate(
+                provider=provider,
+                api_key=api_key,
+                model=model,
+                label=label,
+            )
+        )
+
     gemini_key1 = settings.GEMINI_API_KEY.strip()
     gemini_key2 = settings.GEMINI_FALLBACK_API_KEY.strip()
     gemini_model = settings.GEMINI_MODEL.strip()
@@ -216,25 +232,11 @@ def _build_candidates(
 
     # Lapis 1: Gemini Key 1 + GEMINI_MODEL
     if gemini_key1 and gemini_model:
-        candidates.append(
-            _ProviderCandidate(
-                provider="gemini",
-                api_key=gemini_key1,
-                model=gemini_model,
-                label="gemini-key1",
-            )
-        )
+        _add("gemini", gemini_key1, gemini_model, "gemini-key1")
 
     # Lapis 2: Gemini Key 2 + GEMINI_MODEL
     if gemini_key2 and gemini_model:
-        candidates.append(
-            _ProviderCandidate(
-                provider="gemini",
-                api_key=gemini_key2,
-                model=gemini_model,
-                label="gemini-key2",
-            )
-        )
+        _add("gemini", gemini_key2, gemini_model, "gemini-key2")
 
     # Opsional: GEMINI_FALLBACK_MODEL jika diisi & berbeda dari model utama
     if (
@@ -242,25 +244,16 @@ def _build_candidates(
         and gemini_fallback_model != gemini_model
         and (gemini_key2 or gemini_key1)
     ):
-        candidates.append(
-            _ProviderCandidate(
-                provider="gemini",
-                api_key=gemini_key2 or gemini_key1,
-                model=gemini_fallback_model,
-                label="gemini-fallback-model",
-            )
+        _add(
+            "gemini",
+            gemini_key2 or gemini_key1,
+            gemini_fallback_model,
+            "gemini-fallback-model",
         )
 
     # Lapis 3: Groq last-resort
     if groq_key and groq_model:
-        candidates.append(
-            _ProviderCandidate(
-                provider="groq",
-                api_key=groq_key,
-                model=groq_model,
-                label="groq",
-            )
-        )
+        _add("groq", groq_key, groq_model, "groq")
 
     return candidates
 
@@ -490,78 +483,74 @@ def _format_donatur_catalog(katalog_donatur: Sequence[CatalogDonatur]) -> str:
     return json.dumps(rows, ensure_ascii=False)
 
 
-def sanitize_ocr_items(
+def _sanitize_catalog_items(
     raw_items: Sequence[Any],
     katalog_barang: Sequence[CatalogBarang],
-) -> list[OcrManifestItemOut]:
+) -> list[dict[str, Any]]:
     barang_map = {item.id: item for item in katalog_barang}
-    sanitized: list[OcrManifestItemOut] = []
+    sanitized: list[dict[str, Any]] = []
+    merged_index_by_barang: dict[int, int] = {}
+
     for item in raw_items:
+        qty = round(float(item.qty), 2)
+        if qty <= 0:
+            continue
+
         matched = (
             barang_map.get(item.barang_id)
             if item.barang_id is not None
             else None
         )
         if matched is not None:
-            sanitized.append(
-                OcrManifestItemOut(
-                    barang_id=matched.id,
-                    nama_barang=matched.nama_barang,
-                    qty=round(float(item.qty), 2),
-                    satuan=item.satuan or matched.satuan_dasar,
-                    satuan_dasar=matched.satuan_dasar,
-                    perlu_pilih_manual=False,
+            existing_idx = merged_index_by_barang.get(matched.id)
+            if existing_idx is not None:
+                sanitized[existing_idx]["qty"] = round(
+                    sanitized[existing_idx]["qty"] + qty, 2
                 )
+                continue
+            merged_index_by_barang[matched.id] = len(sanitized)
+            sanitized.append(
+                {
+                    "barang_id": matched.id,
+                    "nama_barang": matched.nama_barang,
+                    "qty": qty,
+                    "satuan": item.satuan or matched.satuan_dasar,
+                    "satuan_dasar": matched.satuan_dasar,
+                    "perlu_pilih_manual": False,
+                }
             )
         else:
             sanitized.append(
-                OcrManifestItemOut(
-                    barang_id=None,
-                    nama_barang=item.nama_barang.strip(),
-                    qty=round(float(item.qty), 2),
-                    satuan=item.satuan.strip() if item.satuan else None,
-                    satuan_dasar=None,
-                    perlu_pilih_manual=True,
-                )
+                {
+                    "barang_id": None,
+                    "nama_barang": item.nama_barang.strip(),
+                    "qty": qty,
+                    "satuan": item.satuan.strip() if item.satuan else None,
+                    "satuan_dasar": None,
+                    "perlu_pilih_manual": True,
+                }
             )
     return sanitized
+
+
+def sanitize_ocr_items(
+    raw_items: Sequence[Any],
+    katalog_barang: Sequence[CatalogBarang],
+) -> list[OcrManifestItemOut]:
+    return [
+        OcrManifestItemOut(**row)
+        for row in _sanitize_catalog_items(raw_items, katalog_barang)
+    ]
 
 
 def sanitize_request_items(
     raw_items: Sequence[Any],
     katalog_barang: Sequence[CatalogBarang],
 ) -> list[ParseRequestItemOut]:
-    barang_map = {item.id: item for item in katalog_barang}
-    sanitized: list[ParseRequestItemOut] = []
-    for item in raw_items:
-        matched = (
-            barang_map.get(item.barang_id)
-            if item.barang_id is not None
-            else None
-        )
-        if matched is not None:
-            sanitized.append(
-                ParseRequestItemOut(
-                    barang_id=matched.id,
-                    nama_barang=matched.nama_barang,
-                    qty=round(float(item.qty), 2),
-                    satuan=item.satuan or matched.satuan_dasar,
-                    satuan_dasar=matched.satuan_dasar,
-                    perlu_pilih_manual=False,
-                )
-            )
-        else:
-            sanitized.append(
-                ParseRequestItemOut(
-                    barang_id=None,
-                    nama_barang=item.nama_barang.strip(),
-                    qty=round(float(item.qty), 2),
-                    satuan=item.satuan.strip() if item.satuan else None,
-                    satuan_dasar=None,
-                    perlu_pilih_manual=True,
-                )
-            )
-    return sanitized
+    return [
+        ParseRequestItemOut(**row)
+        for row in _sanitize_catalog_items(raw_items, katalog_barang)
+    ]
 
 
 def sanitize_donatur_id(

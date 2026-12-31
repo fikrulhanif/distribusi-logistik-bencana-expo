@@ -174,9 +174,19 @@ export function CreatePermintaanScreen() {
       if (result.tag_urgensi.length > 0) {
         setTagUrgensi((current) => {
           const merged = [...current];
-          for (const tag of result.tag_urgensi) {
-            if (!merged.some((item) => item.toLowerCase() === tag.toLowerCase())) {
-              merged.push(tag);
+          for (const rawTag of result.tag_urgensi) {
+            const cleanedTag = rawTag.trim();
+            if (!cleanedTag) continue;
+            const matchedPreset = TAG_PRESETS.find(
+              (preset) => preset.toLowerCase() === cleanedTag.toLowerCase()
+            );
+            const normalizedTag = matchedPreset ?? cleanedTag;
+            if (
+              !merged.some(
+                (item) => item.toLowerCase() === normalizedTag.toLowerCase()
+              )
+            ) {
+              merged.push(normalizedTag);
             }
           }
           return merged;
@@ -206,7 +216,7 @@ export function CreatePermintaanScreen() {
   };
 
   const handleSubmit = async () => {
-    if (saving) return;
+    if (saving || aiLoading) return;
     if (poskoId == null) {
       setFormError('Akun Anda belum terhubung ke posko.');
       return;
@@ -402,7 +412,7 @@ export function CreatePermintaanScreen() {
                 }}
                 placeholder="Contoh: akses jalan terputus, pengungsi bertambah 40 orang"
                 multiline
-                editable={!saving}
+                editable={!saving && !aiLoading}
               />
 
               <View style={styles.tagSection}>
@@ -416,7 +426,7 @@ export function CreatePermintaanScreen() {
                         accessibilityRole="button"
                         accessibilityLabel={`Tag ${tag}`}
                         accessibilityState={{ selected }}
-                        disabled={saving}
+                        disabled={saving || aiLoading}
                         onPress={() => toggleTag(tag)}
                         style={({ pressed }) => [
                           styles.tagChip,
@@ -445,7 +455,7 @@ export function CreatePermintaanScreen() {
                       value={customTag}
                       onChangeText={setCustomTag}
                       placeholder="Contoh: Bayi"
-                      editable={!saving}
+                      editable={!saving && !aiLoading}
                       onSubmitEditing={addCustomTag}
                       returnKeyType="done"
                     />
@@ -453,12 +463,12 @@ export function CreatePermintaanScreen() {
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Tambah Tag Urgensi"
-                    disabled={saving || !customTag.trim()}
+                    disabled={saving || aiLoading || !customTag.trim()}
                     onPress={addCustomTag}
                     style={({ pressed }) => [
                       styles.addTagButton,
                       pressed && styles.pressed,
-                      (saving || !customTag.trim()) && styles.disabled,
+                      (saving || aiLoading || !customTag.trim()) && styles.disabled,
                     ]}>
                     <Ionicons name="add" size={20} color={Colors.primary} />
                     <Text style={styles.addTagText}>Tambah</Text>
@@ -483,7 +493,7 @@ export function CreatePermintaanScreen() {
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel={`Hapus barang ${index + 1}`}
-                          disabled={saving}
+                          disabled={saving || aiLoading}
                           onPress={() => removeItem(item.key)}
                           style={({ pressed }) => [
                             styles.removeButton,
@@ -511,7 +521,7 @@ export function CreatePermintaanScreen() {
                       modalTitle={`Pilih Barang #${index + 1}`}
                       searchPlaceholder="Cari nama barang..."
                       emptyMessage="Belum ada barang aktif."
-                      disabled={saving}
+                      disabled={saving || aiLoading}
                     />
 
                     {item.perluPilihManual && item.aiHint ? (
@@ -524,7 +534,7 @@ export function CreatePermintaanScreen() {
                       onChangeText={(value) => updateItem(item.key, { qty: value })}
                       placeholder="0"
                       keyboardType="decimal-pad"
-                      editable={!saving}
+                      editable={!saving && !aiLoading}
                       helper={
                         barang
                           ? `Masukkan jumlah kebutuhan dalam satuan dasar ${barang.satuan_dasar}. Stok gudang saat ini ${formatQuantity(
@@ -541,9 +551,13 @@ export function CreatePermintaanScreen() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Tambah Barang"
-              disabled={saving}
+              disabled={saving || aiLoading}
               onPress={addItem}
-              style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}>
+              style={({ pressed }) => [
+                styles.addButton,
+                pressed && styles.pressed,
+                (saving || aiLoading) && styles.disabled,
+              ]}>
               <Ionicons name="add-circle-outline" size={20} color={Colors.primary} />
               <Text style={styles.addButtonText}>Tambah Barang</Text>
             </Pressable>
@@ -564,12 +578,12 @@ export function CreatePermintaanScreen() {
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Buat Permintaan Baru"
-                  disabled={saving}
+                  disabled={saving || aiLoading}
                   onPress={handleResetTransactionId}
                   style={({ pressed }) => [
                     styles.resetButton,
                     pressed && styles.pressed,
-                    saving && styles.disabled,
+                    (saving || aiLoading) && styles.disabled,
                   ]}>
                   <Ionicons name="refresh-outline" size={18} color={Colors.primary} />
                   <Text style={styles.resetButtonText}>Buat Permintaan Baru</Text>
@@ -580,12 +594,12 @@ export function CreatePermintaanScreen() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Kirim Permintaan"
-              disabled={saving}
+              disabled={saving || aiLoading}
               onPress={() => void handleSubmit()}
               style={({ pressed }) => [
                 styles.submitButton,
                 pressed && styles.pressed,
-                saving && styles.disabled,
+                (saving || aiLoading) && styles.disabled,
               ]}>
               {saving ? (
                 <ActivityIndicator size="small" color={Colors.onPrimary} />

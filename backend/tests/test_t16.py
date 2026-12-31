@@ -507,3 +507,70 @@ def test_security_upload_limits_and_rbac(client, db, base_data, monkeypatch):
         ).status_code
         == 422
     )
+
+
+def test_candidate_dedup_and_item_merge_skip_zero(
+    client, db, base_data, monkeypatch
+):
+    _configure_ai(
+        monkeypatch,
+        GEMINI_API_KEY="same-key",
+        GEMINI_FALLBACK_API_KEY="same-key",
+        GROQ_API_KEY="",
+    )
+    barang1 = base_data["barang1"]
+
+    def handler(call):
+        return _make_gemini_response(
+            {
+                "donatur_id": None,
+                "nama_donatur": None,
+                "catatan": None,
+                "items": [
+                    {
+                        "barang_id": barang1.id,
+                        "nama_barang": "Beras",
+                        "qty": 25.5,
+                        "satuan": "kg",
+                    },
+                    {
+                        "barang_id": barang1.id,
+                        "nama_barang": "Beras",
+                        "qty": 14.5,
+                        "satuan": "kg",
+                    },
+                    {
+                        "barang_id": barang1.id,
+                        "nama_barang": "Beras Debu",
+                        "qty": 0.001,
+                        "satuan": "kg",
+                    },
+                ],
+            }
+        )
+
+    recorded = _install_mock_async_client(monkeypatch, handler)
+    resp = client.post(
+        "/api/v1/ai/ocr-manifest",
+        headers=_auth_headers(base_data["admin"]),
+        files={"image": ("nota.png", MINIMAL_PNG, "image/png")},
+    )
+    assert resp.status_code == 200, resp.text
+    assert len(recorded) == 1
+    items = resp.json()["items"]
+    assert len(items) == 1
+    assert items[0]["barang_id"] == barang1.id
+    assert items[0]["qty"] == 40.0
+
+    # Uji deduplikasi saat provider mengembalikan 429 (hanya 1 percobaan, bukan 2)
+    def rate_limited(call):
+        return httpx.Response(status_code=429, text="quota")
+
+    recorded_429 = _install_mock_async_client(monkeypatch, rate_limited)
+    resp_503 = client.post(
+        "/api/v1/ai/ocr-manifest",
+        headers=_auth_headers(base_data["admin"]),
+        files={"image": ("nota.png", MINIMAL_PNG, "image/png")},
+    )
+    assert resp_503.status_code == 503
+    assert len(recorded_429) == 1

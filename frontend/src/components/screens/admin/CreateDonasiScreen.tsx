@@ -134,7 +134,7 @@ export function CreateDonasiScreen() {
   };
 
   const handleSubmit = async () => {
-    if (saving) return;
+    if (saving || aiLoading) return;
 
     if (donaturId === null) {
       setFormError('Pilih donatur atau instansi pengirim terlebih dahulu.');
@@ -375,6 +375,7 @@ export function CreateDonasiScreen() {
                 modalTitle="Pilih Donatur"
                 searchPlaceholder="Cari nama donatur..."
                 emptyMessage="Belum ada donatur aktif."
+                disabled={saving || aiLoading}
               />
               {aiDonaturHint ? (
                 <Text style={styles.aiItemHint}>{aiDonaturHint}</Text>
@@ -388,7 +389,7 @@ export function CreateDonasiScreen() {
                 }}
                 placeholder="Contoh: donasi tahap kedua dari dapur umum"
                 multiline
-                editable={!saving}
+                editable={!saving && !aiLoading}
               />
             </View>
 
@@ -408,7 +409,7 @@ export function CreateDonasiScreen() {
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel={`Hapus barang ${index + 1}`}
-                          disabled={saving}
+                          disabled={saving || aiLoading}
                           onPress={() => removeItem(item.key)}
                           style={({ pressed }) => [
                             styles.removeButton,
@@ -436,7 +437,7 @@ export function CreateDonasiScreen() {
                       modalTitle={`Pilih Barang #${index + 1}`}
                       searchPlaceholder="Cari nama barang..."
                       emptyMessage="Belum ada barang aktif."
-                      disabled={saving}
+                      disabled={saving || aiLoading}
                     />
 
                     {item.perluPilihManual && item.aiHint ? (
@@ -449,7 +450,7 @@ export function CreateDonasiScreen() {
                       onChangeText={(value) => updateItem(item.key, { qty: value })}
                       placeholder="0"
                       keyboardType="decimal-pad"
-                      editable={!saving}
+                      editable={!saving && !aiLoading}
                       helper={
                         barang
                           ? `Masukkan kuantitas dalam satuan dasar ${barang.satuan_dasar}.`
@@ -464,9 +465,13 @@ export function CreateDonasiScreen() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Tambah Barang"
-              disabled={saving}
+              disabled={saving || aiLoading}
               onPress={addItem}
-              style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}>
+              style={({ pressed }) => [
+                styles.addButton,
+                pressed && styles.pressed,
+                (saving || aiLoading) && styles.disabled,
+              ]}>
               <Ionicons name="add-circle-outline" size={20} color={Colors.primary} />
               <Text style={styles.addButtonText}>Tambah Barang</Text>
             </Pressable>
@@ -487,12 +492,12 @@ export function CreateDonasiScreen() {
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Buat Transaksi Baru"
-                  disabled={saving}
+                  disabled={saving || aiLoading}
                   onPress={handleResetTransactionId}
                   style={({ pressed }) => [
                     styles.resetButton,
                     pressed && styles.pressed,
-                    saving && styles.disabled,
+                    (saving || aiLoading) && styles.disabled,
                   ]}>
                   <Ionicons name="refresh-outline" size={18} color={Colors.primary} />
                   <Text style={styles.resetButtonText}>Buat Transaksi Baru</Text>
@@ -503,12 +508,12 @@ export function CreateDonasiScreen() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Simpan Donasi Masuk"
-              disabled={saving}
+              disabled={saving || aiLoading}
               onPress={() => void handleSubmit()}
               style={({ pressed }) => [
                 styles.submitButton,
                 pressed && styles.pressed,
-                saving && styles.disabled,
+                (saving || aiLoading) && styles.disabled,
               ]}>
               {saving ? (
                 <ActivityIndicator size="small" color={Colors.onPrimary} />
