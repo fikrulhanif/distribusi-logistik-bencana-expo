@@ -157,6 +157,14 @@ export function AdminDashboardScreen() {
           <Ionicons name="swap-vertical-outline" size={18} color={Colors.primary} />
           <Text style={styles.wideActionText}>Penyesuaian Stok</Text>
         </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Riwayat Donasi Masuk"
+          onPress={() => router.push('/riwayat-donasi' as Href)}
+          style={({ pressed }) => [styles.wideAction, pressed && styles.pressed]}>
+          <Ionicons name="receipt-outline" size={18} color={Colors.primary} />
+          <Text style={styles.wideActionText}>Riwayat Donasi Masuk</Text>
+        </Pressable>
 
         {loading && !stok ? <LoadingState message="Memuat ringkasan gudang..." /> : null}
 

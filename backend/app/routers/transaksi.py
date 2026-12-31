@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 import secrets
 from typing import Annotated, Literal
@@ -272,6 +272,108 @@ def _reuse_existing_donasi(
         )
     response.status_code = status.HTTP_200_OK
     return _build_donasi_out(db, existing, admin_id)
+
+
+def _wib_date_bounds(
+    start_date: date | None, end_date: date | None
+) -> tuple[datetime | None, datetime | None]:
+    """Convert inclusive WIB date range to UTC naive [start, end_exclusive)."""
+    if start_date is not None and end_date is not None and start_date > end_date:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="start_date tidak boleh setelah end_date",
+        )
+
+    start_utc: datetime | None = None
+    end_exclusive_utc: datetime | None = None
+
+    if start_date is not None:
+        start_local = datetime.combine(start_date, time.min, tzinfo=WIB)
+        start_utc = start_local.astimezone(timezone.utc).replace(tzinfo=None)
+    if end_date is not None:
+        end_local = datetime.combine(
+            end_date + timedelta(days=1), time.min, tzinfo=WIB
+        )
+        end_exclusive_utc = (
+            end_local.astimezone(timezone.utc).replace(tzinfo=None)
+        )
+    return start_utc, end_exclusive_utc
+
+
+def _build_donasi_list_out(
+    db: Session, rows: list[TransaksiMasuk], admin_id: int
+) -> list[DonasiMasukOut]:
+    if not rows:
+        return []
+
+    trx_ids = [trx.id for trx in rows]
+    details = db.scalars(
+        select(DetailTransaksiMasuk)
+        .where(DetailTransaksiMasuk.transaksi_masuk_id.in_(trx_ids))
+        .order_by(
+            DetailTransaksiMasuk.transaksi_masuk_id.asc(),
+            DetailTransaksiMasuk.id.asc(),
+        )
+    ).all()
+    detail_map: dict[int, list[DonasiItemOut]] = {
+        trx_id: [] for trx_id in trx_ids
+    }
+    for detail in details:
+        detail_map[detail.transaksi_masuk_id].append(
+            DonasiItemOut.model_validate(detail)
+        )
+
+    return [
+        DonasiMasukOut(
+            id=trx.id,
+            client_request_id=trx.client_request_id,
+            donatur_id=trx.donatur_id,
+            admin_id=trx.admin_id,
+            tgl_masuk=trx.tgl_masuk,
+            foto_nota=trx.foto_nota,
+            foto_nota_url=(
+                build_file_url(trx.foto_nota, user_id=admin_id)
+                if trx.foto_nota
+                else None
+            ),
+            catatan=trx.catatan,
+            items=detail_map.get(trx.id, []),
+        )
+        for trx in rows
+    ]
+
+
+@router.get(
+    "/donasi-masuk",
+    response_model=list[DonasiMasukOut],
+    tags=["Transaksi"],
+)
+def list_donasi_masuk(
+    db: Annotated[Session, Depends(get_db)],
+    current_admin: Annotated[User, Depends(require_admin)],
+    donatur_id: Annotated[int | None, Query(gt=0)] = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+) -> list[DonasiMasukOut]:
+    start_utc, end_exclusive_utc = _wib_date_bounds(start_date, end_date)
+
+    stmt = select(TransaksiMasuk)
+    if donatur_id is not None:
+        stmt = stmt.where(TransaksiMasuk.donatur_id == donatur_id)
+    if start_utc is not None:
+        stmt = stmt.where(TransaksiMasuk.tgl_masuk >= start_utc)
+    if end_exclusive_utc is not None:
+        stmt = stmt.where(TransaksiMasuk.tgl_masuk < end_exclusive_utc)
+
+    rows = list(
+        db.scalars(
+            stmt.order_by(
+                TransaksiMasuk.tgl_masuk.desc(),
+                TransaksiMasuk.id.desc(),
+            )
+        ).all()
+    )
+    return _build_donasi_list_out(db, rows, current_admin.id)
 
 
 @router.post(

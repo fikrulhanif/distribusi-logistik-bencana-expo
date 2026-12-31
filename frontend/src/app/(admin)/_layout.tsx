@@ -18,6 +18,7 @@ export default function AdminLayout() {
         'detail-pengiriman',
         'mutasi-stok',
         'evaluasi-dss',
+        'riwayat-donasi',
         'master-kategori',
         'master-barang',
         'master-donatur',

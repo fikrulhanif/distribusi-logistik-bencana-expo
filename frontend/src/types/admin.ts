@@ -34,6 +34,25 @@ export interface Donatur {
   is_active: boolean;
 }
 
+export interface DonasiMasukItem {
+  id: number;
+  barang_id: number;
+  qty: number;
+  tgl_kedaluwarsa: string | null;
+}
+
+export interface DonasiMasuk {
+  id: number;
+  client_request_id: string;
+  donatur_id: number;
+  admin_id: number;
+  tgl_masuk: string;
+  foto_nota: string | null;
+  foto_nota_url: string | null;
+  catatan: string | null;
+  items: DonasiMasukItem[];
+}
+
 export interface Posko {
   id: number;
   nama_posko: string;
