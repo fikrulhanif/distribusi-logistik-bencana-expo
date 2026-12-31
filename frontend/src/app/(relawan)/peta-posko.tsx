@@ -1,5 +1,5 @@
-import { PetaPoskoSmokeScreen } from '@/components/screens/PetaPoskoSmokeScreen';
+import { PetaPoskoScreen } from '@/components/screens/relawan/PetaPoskoScreen';
 
 export default function RelawanPetaPoskoScreen() {
-  return <PetaPoskoSmokeScreen />;
+  return <PetaPoskoScreen />;
 }
