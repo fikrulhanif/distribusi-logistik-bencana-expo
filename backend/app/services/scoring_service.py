@@ -18,6 +18,7 @@ BOBOT_JEDA = Decimal("0.30")
 TARGET_BUFFER_HARI = Decimal("3")
 MAX_HARI_JEDA = Decimal("7")
 EARTH_RADIUS_KM = 6371.0
+EARTH_RADIUS_METERS = 6371000.0
 WIB = ZoneInfo("Asia/Jakarta")
 
 _TWO_PLACES = Decimal("0.01")
@@ -61,8 +62,8 @@ def classify_urgency(skor_prioritas: Decimal | float) -> str:
     return "aman"
 
 
-def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
-    """Great-circle distance between two coordinates in km (rounded to 2 decimals)."""
+def haversine_meters(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    """Great-circle distance between two coordinates in meters."""
     phi1 = math.radians(lat1)
     phi2 = math.radians(lat2)
     d_phi = math.radians(lat2 - lat1)
@@ -74,7 +75,12 @@ def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     )
     a = min(1.0, max(0.0, a))
     c = 2 * math.asin(math.sqrt(a))
-    return round(EARTH_RADIUS_KM * c, 2)
+    return EARTH_RADIUS_METERS * c
+
+
+def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    """Great-circle distance between two coordinates in km (rounded to 2 decimals)."""
+    return round(haversine_meters(lat1, lng1, lat2, lng2) / 1000, 2)
 
 
 def _compute_s_okupansi(jml_pengungsi: int, kapasitas_jiwa: int) -> Decimal:

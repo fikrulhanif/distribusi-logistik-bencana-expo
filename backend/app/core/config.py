@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     MAX_UPLOAD_SIZE_MB: int = 5
     MAX_AI_UPLOAD_SIZE_MB: int = 3
 
+    # Validasi radius GPS saat konfirmasi serah-terima (meter; 0 = nonaktif)
+    DELIVERY_MAX_RADIUS_METERS: int = 0
+
     # Cloud AI (only used by backend)
     GEMINI_API_KEY: str = ""
     GEMINI_FALLBACK_API_KEY: str = ""
@@ -65,6 +68,13 @@ class Settings(BaseSettings):
             raise ValueError("SECRET_KEY minimal 32 karakter")
         if any(placeholder in value.lower() for placeholder in placeholders):
             raise ValueError("SECRET_KEY tidak boleh memakai nilai placeholder")
+        return value
+
+    @field_validator("DELIVERY_MAX_RADIUS_METERS")
+    @classmethod
+    def validate_delivery_max_radius(cls, value: int) -> int:
+        if value < 0:
+            raise ValueError("DELIVERY_MAX_RADIUS_METERS tidak boleh negatif")
         return value
 
     @property

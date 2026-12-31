@@ -77,6 +77,7 @@ from app.services.file_service import (
 )
 from app.services.scoring_service import (
     calculate_single_posko_score,
+    haversine_meters,
     rank_posko_scores,
 )
 from app.services.stock_service import (
@@ -1812,6 +1813,33 @@ def konfirmasi_pengiriman(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Pengiriman sudah berstatus final",
             )
+
+        max_radius = settings.DELIVERY_MAX_RADIUS_METERS
+        if max_radius > 0:
+            posko = db.get(Posko, pengiriman.posko_id)
+            if posko is None or posko.lat is None or posko.lng is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        "Koordinat posko tujuan tidak tersedia untuk "
+                        "validasi radius serah-terima"
+                    ),
+                )
+            jarak_meter = haversine_meters(
+                lat_terima,
+                lng_terima,
+                float(posko.lat),
+                float(posko.lng),
+            )
+            if jarak_meter > max_radius:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        "Lokasi serah-terima berada "
+                        f"{round(jarak_meter)} meter dari posko tujuan "
+                        f"(maksimal {max_radius} meter)"
+                    ),
+                )
 
         detail_rows = list(
             db.scalars(

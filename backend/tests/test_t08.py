@@ -1264,3 +1264,57 @@ def test_parallel_konfirmasi_vs_retur_only_one_succeeds(
             assert list(test_upload_dir.iterdir()) == []
     finally:
         verify.close()
+
+
+def test_konfirmasi_radius_gps_opsional(client, db, base_data, monkeypatch):
+    posko = base_data["posko"]
+    relawan = base_data["relawan"]
+    b1 = base_data["barang1"]
+    admin_headers = _login(client, "admin@test.id")
+    relawan_headers = _login(client, "relawan@test.id")
+
+    body, _ = _create_pengiriman(
+        client,
+        db,
+        admin_headers,
+        posko_id=posko.id,
+        relawan_id=relawan.id,
+        items=[{"barang_id": b1.id, "qty_kirim": 10}],
+    )
+    pid = body["id"]
+
+    kode_res = client.get(f"{API}/pengiriman/{pid}/kode", headers=admin_headers)
+    assert kode_res.status_code == 200, kode_res.text
+    pin = kode_res.json()["pin_verifikasi"]
+    items = [{"barang_id": b1.id, "qty_diterima": 10, "kondisi": "baik"}]
+
+    monkeypatch.setattr(settings, "DELIVERY_MAX_RADIUS_METERS", 100)
+
+    outside = _konfirmasi(
+        client,
+        relawan_headers,
+        pid,
+        kode=pin,
+        items=items,
+        lat="-0.9500000",
+        lng="100.4172000",
+    )
+    assert outside.status_code == 400, outside.text
+    assert "meter" in outside.json()["detail"]
+
+    db.expire_all()
+    pengiriman = db.get(Pengiriman, pid)
+    assert pengiriman is not None
+    assert pengiriman.status == "dalam_perjalanan"
+
+    inside = _konfirmasi(
+        client,
+        relawan_headers,
+        pid,
+        kode=pin,
+        items=items,
+        lat="-0.9472000",
+        lng="100.4172000",
+    )
+    assert inside.status_code == 200, inside.text
+    assert inside.json()["status"] == "terkirim_utuh"
