@@ -19,6 +19,7 @@ import { getApiErrorMessage } from '@/api/errors';
 import { BrandHeader } from '@/components/BrandHeader';
 import { BackLink } from '@/components/ui/BackLink';
 import { FormInput } from '@/components/ui/FormInput';
+import { KemasanHelper } from '@/components/ui/KemasanHelper';
 import { SelectField, type SelectOption } from '@/components/ui/SelectField';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { Colors, Radius, Spacing } from '@/constants/theme';
@@ -543,6 +544,17 @@ export function CreatePermintaanScreen() {
                           : 'Pilih barang untuk melihat satuan dasar.'
                       }
                     />
+
+                    {barang ? (
+                      <KemasanHelper
+                        key={`${item.key}-${barang.id}`}
+                        namaKemasan={barang.nama_kemasan}
+                        isiPerKemasan={barang.isi_per_kemasan}
+                        satuanDasar={barang.satuan_dasar}
+                        disabled={saving || aiLoading}
+                        onApply={(qty) => updateItem(item.key, { qty })}
+                      />
+                    ) : null}
                   </View>
                 );
               })}

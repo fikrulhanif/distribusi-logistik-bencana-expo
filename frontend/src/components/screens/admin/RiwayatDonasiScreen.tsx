@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, type Href } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Image,
   Modal,
@@ -19,6 +19,8 @@ import { getApiErrorMessage } from '@/api/errors';
 import { BrandHeader } from '@/components/BrandHeader';
 import { BackLink } from '@/components/ui/BackLink';
 import { Badge } from '@/components/ui/Badge';
+import { FilterChips, type FilterChipOption } from '@/components/ui/FilterChips';
+import { SelectField, type SelectOption } from '@/components/ui/SelectField';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { Colors, Radius, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
@@ -28,7 +30,21 @@ import type {
   Donatur,
 } from '@/types/admin';
 import { formatDateTime, formatQuantity } from '@/utils/format';
+import {
+  formatDateRangeLabel,
+  getPeriodDateRange,
+  type LaporanPeriodKey,
+} from '@/utils/laporan';
 import { getHeaderSubtitle } from '@/utils/user';
+
+type RiwayatDonasiPeriodFilter = 'all' | LaporanPeriodKey;
+
+const PERIOD_FILTERS: FilterChipOption<RiwayatDonasiPeriodFilter>[] = [
+  { label: 'Semua', value: 'all' },
+  { label: 'Hari Ini', value: 'today' },
+  { label: '7 Hari', value: '7d' },
+  { label: '30 Hari', value: '30d' },
+];
 
 function formatDateOnly(value: string | null | undefined): string {
   if (!value) return '-';
@@ -48,62 +64,106 @@ export function RiwayatDonasiScreen() {
   const requestSeqRef = useRef(0);
 
   const [donasiList, setDonasiList] = useState<DonasiMasuk[]>([]);
-  const [donaturMap, setDonaturMap] = useState<Record<number, string>>({});
+  const [donaturList, setDonaturList] = useState<Donatur[]>([]);
   const [barangMap, setBarangMap] = useState<Record<number, BarangLogistik>>({});
+  const [periodFilter, setPeriodFilter] =
+    useState<RiwayatDonasiPeriodFilter>('all');
+  const [donaturId, setDonaturId] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState(false);
+  const [photoErrors, setPhotoErrors] = useState<Record<number, boolean>>({});
 
-  const loadData = useCallback(async (showLoader: boolean) => {
-    const requestId = requestSeqRef.current + 1;
-    requestSeqRef.current = requestId;
-    if (showLoader) setLoading(true);
-    try {
-      const [donasiRes, donaturRes, barangRes] = await Promise.all([
-        api.get<DonasiMasuk[]>('/donasi-masuk'),
-        api.get<Donatur[]>('/donatur', {
-          params: { include_inactive: true },
-        }),
-        api.get<BarangLogistik[]>('/barang', {
-          params: { include_inactive: true },
-        }),
-      ]);
-      if (requestSeqRef.current !== requestId) return;
-
-      const nextDonaturMap: Record<number, string> = {};
-      for (const donatur of donaturRes.data) {
-        nextDonaturMap[donatur.id] = donatur.nama_donatur;
-      }
-      const nextBarangMap: Record<number, BarangLogistik> = {};
-      for (const barang of barangRes.data) {
-        nextBarangMap[barang.id] = barang;
-      }
-
-      setDonasiList(donasiRes.data);
-      setDonaturMap(nextDonaturMap);
-      setBarangMap(nextBarangMap);
-      setError(null);
-      hasLoadedRef.current = true;
-    } catch (err) {
-      if (requestSeqRef.current !== requestId) return;
-      setError(getApiErrorMessage(err, 'Gagal memuat riwayat donasi masuk.'));
-    } finally {
-      if (requestSeqRef.current === requestId) {
-        setLoading(false);
-        setRefreshing(false);
-      }
+  const donaturMap = useMemo<Record<number, string>>(() => {
+    const map: Record<number, string> = {};
+    for (const donatur of donaturList) {
+      map[donatur.id] = donatur.nama_donatur;
     }
+    return map;
+  }, [donaturList]);
+
+  const activeRange = useMemo(() => {
+    if (periodFilter === 'all') return null;
+    return getPeriodDateRange(periodFilter);
+  }, [periodFilter]);
+
+  const donaturOptions = useMemo<SelectOption[]>(
+    () => [
+      { value: 0, label: 'Semua Donatur' },
+      ...donaturList.map((donatur) => ({
+        value: donatur.id,
+        label: donatur.nama_donatur,
+        description: donatur.is_active ? undefined : 'Donatur nonaktif',
+      })),
+    ],
+    [donaturList]
+  );
+
+  const closePreview = useCallback(() => {
+    setPreviewUrl(null);
+    setPreviewError(false);
   }, []);
+
+  const loadData = useCallback(
+    async (showLoader: boolean) => {
+      const requestId = requestSeqRef.current + 1;
+      requestSeqRef.current = requestId;
+      if (showLoader) setLoading(true);
+      try {
+        const queryParams: Record<string, string | number> = {};
+        if (donaturId > 0) queryParams.donatur_id = donaturId;
+        if (activeRange) {
+          queryParams.start_date = activeRange.startDate;
+          queryParams.end_date = activeRange.endDate;
+        }
+
+        const [donasiRes, donaturRes, barangRes] = await Promise.all([
+          api.get<DonasiMasuk[]>('/donasi-masuk', { params: queryParams }),
+          api.get<Donatur[]>('/donatur', {
+            params: { include_inactive: true },
+          }),
+          api.get<BarangLogistik[]>('/barang', {
+            params: { include_inactive: true },
+          }),
+        ]);
+        if (requestSeqRef.current !== requestId) return;
+
+        const nextBarangMap: Record<number, BarangLogistik> = {};
+        for (const barang of barangRes.data) {
+          nextBarangMap[barang.id] = barang;
+        }
+
+        setDonasiList(donasiRes.data);
+        setDonaturList(donaturRes.data);
+        setBarangMap(nextBarangMap);
+        setPhotoErrors({});
+        setPreviewUrl(null);
+        setPreviewError(false);
+        setError(null);
+        hasLoadedRef.current = true;
+      } catch (err) {
+        if (requestSeqRef.current !== requestId) return;
+        setError(getApiErrorMessage(err, 'Gagal memuat riwayat donasi masuk.'));
+      } finally {
+        if (requestSeqRef.current === requestId) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [activeRange, donaturId]
+  );
 
   useFocusEffect(
     useCallback(() => {
       void loadData(!hasLoadedRef.current);
       return () => {
         requestSeqRef.current += 1;
-        setPreviewUrl(null);
+        closePreview();
       };
-    }, [loadData])
+    }, [closePreview, loadData])
   );
 
   const handleRefresh = () => {
@@ -133,6 +193,24 @@ export function RiwayatDonasiScreen() {
           </Text>
         </View>
 
+        <FilterChips
+          options={PERIOD_FILTERS}
+          selected={periodFilter}
+          onChange={setPeriodFilter}
+        />
+
+        <SelectField
+          label="Filter Donatur"
+          placeholder="Semua Donatur"
+          value={donaturId}
+          options={donaturOptions}
+          searchable
+          modalTitle="Pilih Donatur"
+          searchPlaceholder="Cari nama donatur..."
+          emptyMessage="Belum ada data donatur."
+          onSelect={(value) => setDonaturId(Number(value))}
+        />
+
         {loading ? <LoadingState message="Memuat riwayat donasi masuk..." /> : null}
 
         {!loading && error ? (
@@ -143,7 +221,11 @@ export function RiwayatDonasiScreen() {
           <EmptyState
             icon="receipt-outline"
             title="Belum Ada Donasi Masuk"
-            message="Donasi yang dicatat Admin akan tampil di sini beserta foto notanya."
+            message={
+              periodFilter !== 'all' || donaturId > 0
+                ? 'Tidak ada donasi masuk untuk filter periode dan donatur yang dipilih.'
+                : 'Donasi yang dicatat Admin akan tampil di sini beserta foto notanya.'
+            }
           />
         ) : null}
 
@@ -153,6 +235,12 @@ export function RiwayatDonasiScreen() {
               <Ionicons name="receipt-outline" size={16} color={Colors.primary} />
               <Text style={styles.summaryText}>
                 {donasiList.length} Transaksi Donasi Tercatat
+                {activeRange
+                  ? ` · ${formatDateRangeLabel(activeRange.startDate, activeRange.endDate)}`
+                  : ' · Semua Periode'}
+                {donaturId > 0
+                  ? ` · ${donaturMap[donaturId] ?? `Donatur #${donaturId}`}`
+                  : ''}
               </Text>
             </View>
 
@@ -161,6 +249,7 @@ export function RiwayatDonasiScreen() {
                 const namaDonatur =
                   donaturMap[item.donatur_id] ?? `Donatur #${item.donatur_id}`;
                 const fotoUrl = resolveFileUrl(item.foto_nota_url);
+                const hasPhotoError = Boolean(photoErrors[item.id]);
 
                 return (
                   <View key={item.id} style={styles.card}>
@@ -243,27 +332,55 @@ export function RiwayatDonasiScreen() {
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel={`Lihat foto nota donasi #${item.id}`}
-                          onPress={() => setPreviewUrl(fotoUrl)}
+                          accessibilityState={{ disabled: hasPhotoError }}
+                          disabled={hasPhotoError}
+                          onPress={() => {
+                            setPreviewError(false);
+                            setPreviewUrl(fotoUrl);
+                          }}
                           style={({ pressed }) => [
                             styles.photoButton,
                             pressed && styles.pressed,
                           ]}>
-                          <Image
-                            source={{ uri: fotoUrl }}
-                            style={styles.photoThumb}
-                            resizeMode="cover"
-                            accessibilityLabel={`Foto nota donasi #${item.id}`}
-                          />
-                          <View style={styles.photoHintRow}>
-                            <Ionicons
-                              name="expand-outline"
-                              size={16}
-                              color={Colors.primary}
-                            />
-                            <Text style={styles.photoHintText}>
-                              Ketuk untuk Memperbesar
-                            </Text>
-                          </View>
+                          {hasPhotoError ? (
+                            <View
+                              style={styles.photoErrorBox}
+                              accessibilityLiveRegion="polite">
+                              <Ionicons
+                                name="image-outline"
+                                size={24}
+                                color={Colors.textSecondary}
+                              />
+                              <Text style={styles.photoErrorText}>
+                                Foto nota tidak dapat dimuat — tarik untuk muat ulang
+                              </Text>
+                            </View>
+                          ) : (
+                            <>
+                              <Image
+                                source={{ uri: fotoUrl }}
+                                style={styles.photoThumb}
+                                resizeMode="cover"
+                                accessibilityLabel={`Foto nota donasi #${item.id}`}
+                                onError={() =>
+                                  setPhotoErrors((current) => ({
+                                    ...current,
+                                    [item.id]: true,
+                                  }))
+                                }
+                              />
+                              <View style={styles.photoHintRow}>
+                                <Ionicons
+                                  name="expand-outline"
+                                  size={16}
+                                  color={Colors.primary}
+                                />
+                                <Text style={styles.photoHintText}>
+                                  Ketuk untuk Memperbesar
+                                </Text>
+                              </View>
+                            </>
+                          )}
                         </Pressable>
                       </View>
                     ) : null}
@@ -279,7 +396,7 @@ export function RiwayatDonasiScreen() {
         visible={previewUrl !== null}
         transparent
         animationType="fade"
-        onRequestClose={() => setPreviewUrl(null)}>
+        onRequestClose={closePreview}>
         <View style={styles.modalBackdrop}>
           <View
             style={[
@@ -294,7 +411,7 @@ export function RiwayatDonasiScreen() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Tutup pratinjau foto nota"
-                onPress={() => setPreviewUrl(null)}
+                onPress={closePreview}
                 style={({ pressed }) => [
                   styles.modalCloseButton,
                   pressed && styles.pressed,
@@ -303,12 +420,46 @@ export function RiwayatDonasiScreen() {
               </Pressable>
             </View>
             {previewUrl ? (
-              <Image
-                source={{ uri: previewUrl }}
-                style={styles.modalImage}
-                resizeMode="contain"
-                accessibilityLabel="Pratinjau foto nota donasi"
-              />
+              previewError ? (
+                <View
+                  style={styles.modalErrorBox}
+                  accessibilityLiveRegion="polite">
+                  <Ionicons
+                    name="image-outline"
+                    size={32}
+                    color={Colors.textSecondary}
+                  />
+                  <Text style={styles.modalErrorText}>
+                    Foto nota tidak dapat dimuat — tarik untuk muat ulang
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Muat Ulang Data Riwayat Donasi"
+                    onPress={() => {
+                      closePreview();
+                      void loadData(false);
+                    }}
+                    style={({ pressed }) => [
+                      styles.modalRetryButton,
+                      pressed && styles.pressed,
+                    ]}>
+                    <Ionicons
+                      name="refresh-outline"
+                      size={18}
+                      color={Colors.primary}
+                    />
+                    <Text style={styles.modalRetryText}>Muat Ulang Data</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <Image
+                  source={{ uri: previewUrl }}
+                  style={styles.modalImage}
+                  resizeMode="contain"
+                  accessibilityLabel="Pratinjau foto nota donasi"
+                  onError={() => setPreviewError(true)}
+                />
+              )
             ) : null}
           </View>
         </View>
@@ -481,6 +632,23 @@ const styles = StyleSheet.create({
     height: 180,
     backgroundColor: Colors.surfaceLow,
   },
+  photoErrorBox: {
+    width: '100%',
+    minHeight: 140,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.xl,
+    backgroundColor: Colors.surfaceLow,
+  },
+  photoErrorText: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '600',
+    textAlign: 'center',
+    color: Colors.textSecondary,
+  },
   photoHintRow: {
     minHeight: 48,
     flexDirection: 'row',
@@ -537,5 +705,41 @@ const styles = StyleSheet.create({
     margin: Spacing.md,
     borderRadius: Radius.lg,
     backgroundColor: Colors.surfaceLow,
+  },
+  modalErrorBox: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.md,
+    margin: Spacing.md,
+    padding: Spacing.lg,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.outlineVariant,
+    backgroundColor: Colors.surfaceLow,
+  },
+  modalErrorText: {
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '600',
+    textAlign: 'center',
+    color: Colors.textSecondary,
+  },
+  modalRetryButton: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.lg,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    backgroundColor: Colors.primaryContainer,
+  },
+  modalRetryText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Colors.primary,
   },
 });
