@@ -14,6 +14,8 @@ import {
 import { api } from '@/api/client';
 import { getApiErrorMessage } from '@/api/errors';
 import { BrandHeader } from '@/components/BrandHeader';
+import { FormInput } from '@/components/ui/FormInput';
+import { FormModal } from '@/components/ui/FormModal';
 import { Colors, Radius, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
 import type { PoskoSummary } from '@/types/auth';
@@ -36,6 +38,13 @@ export function ProfileScreen() {
   const [poskoLoading, setPoskoLoading] = useState(poskoId != null);
   const [poskoError, setPoskoError] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [passwordModalVisible, setPasswordModalVisible] = useState(false);
+  const [passwordLama, setPasswordLama] = useState('');
+  const [passwordBaru, setPasswordBaru] = useState('');
+  const [konfirmasiBaru, setKonfirmasiBaru] = useState('');
+  const [showPasswords, setShowPasswords] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [savingPassword, setSavingPassword] = useState(false);
 
   useEffect(() => {
     if (poskoId == null) return;
@@ -80,6 +89,65 @@ export function ProfileScreen() {
         },
       },
     ]);
+  };
+
+  const resetPasswordForm = () => {
+    setPasswordLama('');
+    setPasswordBaru('');
+    setKonfirmasiBaru('');
+    setShowPasswords(false);
+    setPasswordError(null);
+  };
+
+  const openPasswordModal = () => {
+    resetPasswordForm();
+    setPasswordModalVisible(true);
+  };
+
+  const closePasswordModal = () => {
+    if (savingPassword) return;
+    setPasswordModalVisible(false);
+    resetPasswordForm();
+  };
+
+  const handleChangePassword = async () => {
+    if (savingPassword) return;
+    setPasswordError(null);
+
+    if (!passwordLama) {
+      setPasswordError('Kata sandi lama wajib diisi.');
+      return;
+    }
+    if (passwordBaru.length < 6) {
+      setPasswordError('Kata sandi baru minimal 6 karakter.');
+      return;
+    }
+    if (passwordBaru === passwordLama) {
+      setPasswordError('Kata sandi baru harus berbeda dari kata sandi lama.');
+      return;
+    }
+    if (passwordBaru !== konfirmasiBaru) {
+      setPasswordError('Konfirmasi kata sandi baru tidak cocok.');
+      return;
+    }
+
+    setSavingPassword(true);
+    try {
+      await api.patch('/auth/change-password', {
+        password_lama: passwordLama,
+        password_baru: passwordBaru,
+      });
+      setPasswordModalVisible(false);
+      resetPasswordForm();
+      Alert.alert(
+        'Kata Sandi Diperbarui',
+        'Kata sandi berhasil diubah. Gunakan kata sandi baru saat masuk berikutnya.'
+      );
+    } catch (error) {
+      setPasswordError(getApiErrorMessage(error, 'Gagal mengganti kata sandi.'));
+    } finally {
+      setSavingPassword(false);
+    }
   };
 
   const headerSubtitle =
@@ -137,6 +205,20 @@ export function ProfileScreen() {
 
         <Pressable
           accessibilityRole="button"
+          accessibilityLabel="Ganti Kata Sandi"
+          disabled={savingPassword}
+          onPress={openPasswordModal}
+          style={({ pressed }) => [
+            styles.passwordButton,
+            pressed && styles.pressed,
+            savingPassword && styles.disabled,
+          ]}>
+          <Ionicons name="key-outline" size={20} color={Colors.primary} />
+          <Text style={styles.passwordButtonText}>Ganti Kata Sandi</Text>
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
           accessibilityLabel="Keluar dari akun"
           disabled={loggingOut}
           onPress={handleLogout}
@@ -153,6 +235,78 @@ export function ProfileScreen() {
           <Text style={styles.logoutText}>Keluar</Text>
         </Pressable>
       </ScrollView>
+
+      <FormModal
+        visible={passwordModalVisible}
+        title="Ganti Kata Sandi"
+        onClose={closePasswordModal}
+        onSubmit={() => void handleChangePassword()}
+        submitLabel="Simpan Kata Sandi Baru"
+        submitting={savingPassword}
+        error={passwordError}>
+        <FormInput
+          label="Kata Sandi Lama"
+          value={passwordLama}
+          onChangeText={(value) => {
+            setPasswordLama(value);
+            if (passwordError) setPasswordError(null);
+          }}
+          placeholder="Masukkan kata sandi saat ini"
+          secureTextEntry={!showPasswords}
+          autoCapitalize="none"
+          autoCorrect={false}
+          editable={!savingPassword}
+        />
+        <FormInput
+          label="Kata Sandi Baru"
+          value={passwordBaru}
+          onChangeText={(value) => {
+            setPasswordBaru(value);
+            if (passwordError) setPasswordError(null);
+          }}
+          placeholder="Minimal 6 karakter"
+          secureTextEntry={!showPasswords}
+          autoCapitalize="none"
+          autoCorrect={false}
+          editable={!savingPassword}
+        />
+        <FormInput
+          label="Konfirmasi Kata Sandi Baru"
+          value={konfirmasiBaru}
+          onChangeText={(value) => {
+            setKonfirmasiBaru(value);
+            if (passwordError) setPasswordError(null);
+          }}
+          placeholder="Ulangi kata sandi baru"
+          secureTextEntry={!showPasswords}
+          autoCapitalize="none"
+          autoCorrect={false}
+          editable={!savingPassword}
+        />
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            showPasswords
+              ? 'Sembunyikan kata sandi'
+              : 'Tampilkan kata sandi'
+          }
+          accessibilityState={{ selected: showPasswords }}
+          onPress={() => setShowPasswords((current) => !current)}
+          style={({ pressed }) => [
+            styles.togglePasswordButton,
+            pressed && styles.pressed,
+          ]}>
+          <Ionicons
+            name={showPasswords ? 'eye-off-outline' : 'eye-outline'}
+            size={18}
+            color={Colors.primary}
+          />
+          <Text style={styles.togglePasswordText}>
+            {showPasswords ? 'Sembunyikan Kata Sandi' : 'Tampilkan Kata Sandi'}
+          </Text>
+        </Pressable>
+      </FormModal>
     </View>
   );
 }
@@ -275,6 +429,38 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 18,
     color: Colors.danger,
+  },
+  passwordButton: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    backgroundColor: Colors.surface,
+  },
+  passwordButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.primary,
+  },
+  togglePasswordButton: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.outlineVariant,
+    backgroundColor: Colors.surfaceLow,
+  },
+  togglePasswordText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.primary,
   },
   logoutButton: {
     minHeight: 52,

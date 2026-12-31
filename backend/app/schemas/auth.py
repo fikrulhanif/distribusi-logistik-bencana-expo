@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class LoginRequest(BaseModel):
@@ -26,3 +26,25 @@ class LoginResponse(BaseModel):
     token_type: str = "bearer"
     expires_in: int
     user: LoginUserOut
+
+
+class ChangePasswordRequest(BaseModel):
+    password_lama: str = Field(min_length=1, max_length=72)
+    password_baru: str = Field(min_length=6, max_length=72)
+
+    @field_validator("password_baru")
+    @classmethod
+    def validate_password_baru(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Password maksimal 72 byte")
+        return value
+
+    @model_validator(mode="after")
+    def validate_password_berbeda(self) -> "ChangePasswordRequest":
+        if self.password_baru == self.password_lama:
+            raise ValueError("Kata sandi baru harus berbeda dari kata sandi lama")
+        return self
+
+
+class ChangePasswordResponse(BaseModel):
+    message: str

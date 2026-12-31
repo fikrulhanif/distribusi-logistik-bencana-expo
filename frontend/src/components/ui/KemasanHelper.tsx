@@ -31,7 +31,9 @@ export function KemasanHelper({
     typeof isiPerKemasan === 'number' && Number.isFinite(isiPerKemasan)
       ? isiPerKemasan
       : 0;
-  const isActive = Boolean(nama && pengali > 0);
+  const isActive =
+    Boolean(nama && pengali > 0) &&
+    !(pengali === 1 && nama.toLowerCase() === satuanDasar.trim().toLowerCase());
 
   const [jumlahKemasan, setJumlahKemasan] = useState('1');
 
@@ -41,10 +43,12 @@ export function KemasanHelper({
   const isEmpty = jumlahKemasan.trim() === '';
   const validCount =
     !parsed.error && parsed.value !== null && parsed.value > 0;
-  const hasilKonversi =
+  const rawConversion =
     validCount && parsed.value !== null
       ? Number((parsed.value * pengali).toFixed(2))
       : null;
+  const hasilKonversi =
+    rawConversion !== null && rawConversion > 0 ? rawConversion : null;
   const showError = !isEmpty && !validCount;
 
   const handleApply = () => {

@@ -9,10 +9,16 @@ from app.core.database import get_db
 from app.core.security import (
     create_access_token,
     get_current_user,
+    hash_password,
     verify_password,
 )
 from app.models.master import User
-from app.schemas.auth import LoginRequest, LoginResponse
+from app.schemas.auth import (
+    ChangePasswordRequest,
+    ChangePasswordResponse,
+    LoginRequest,
+    LoginResponse,
+)
 from app.schemas.user import UserOut
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
@@ -51,3 +57,25 @@ def get_me(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> User:
     return current_user
+
+
+@router.patch("/change-password", response_model=ChangePasswordResponse)
+def change_password(
+    payload: ChangePasswordRequest,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> ChangePasswordResponse:
+    if not verify_password(payload.password_lama, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Kata sandi lama salah",
+        )
+
+    current_user.password_hash = hash_password(payload.password_baru)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    return ChangePasswordResponse(message="Kata sandi berhasil diubah")
