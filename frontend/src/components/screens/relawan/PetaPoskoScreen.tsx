@@ -179,6 +179,10 @@ async function resolveCurrentOrigin(): Promise<{
 export function PetaPoskoScreen() {
   const { user } = useAuth();
   const mapRef = useRef<MapView | null>(null);
+  const mapReadyRef = useRef(false);
+  const pendingFitRef = useRef<{ items: PoskoPetaItem[]; originCoord: Coordinate } | null>(null);
+  const fitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const urgencyFilterRef = useRef<UrgencyFilter>('all');
   const hasLoadedRef = useRef(false);
   const hasFittedRef = useRef(false);
   const requestSeqRef = useRef(0);
@@ -209,6 +213,10 @@ export function PetaPoskoScreen() {
   }, []);
 
   useEffect(() => {
+    urgencyFilterRef.current = urgencyFilter;
+  }, [urgencyFilter]);
+
+  useEffect(() => {
     if (Platform.OS !== 'android') return;
     tracksTimerRef.current = setTimeout(() => {
       setTracksViewChanges(false);
@@ -218,6 +226,15 @@ export function PetaPoskoScreen() {
       if (tracksTimerRef.current) {
         clearTimeout(tracksTimerRef.current);
         tracksTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (fitTimerRef.current) {
+        clearTimeout(fitTimerRef.current);
+        fitTimerRef.current = null;
       }
     };
   }, []);
@@ -238,7 +255,11 @@ export function PetaPoskoScreen() {
 
   const fitMapToMarkers = useCallback(
     (items: PoskoPetaItem[], originCoord: Coordinate) => {
-      if (!mapRef.current) return;
+      if (!mapRef.current || !mapReadyRef.current) {
+        pendingFitRef.current = { items, originCoord };
+        return;
+      }
+      pendingFitRef.current = null;
       const coordinates: Coordinate[] = [
         originCoord,
         ...items
@@ -263,6 +284,15 @@ export function PetaPoskoScreen() {
     },
     []
   );
+
+  const handleMapReady = useCallback(() => {
+    mapReadyRef.current = true;
+    const pending = pendingFitRef.current;
+    if (pending) {
+      pendingFitRef.current = null;
+      fitMapToMarkers(pending.items, pending.originCoord);
+    }
+  }, [fitMapToMarkers]);
 
   const loadData = useCallback(
     async (showLoader: boolean, shouldFit: boolean) => {
@@ -295,8 +325,15 @@ export function PetaPoskoScreen() {
 
         if (shouldFit || !hasFittedRef.current) {
           hasFittedRef.current = true;
-          setTimeout(() => {
-            fitMapToMarkers(data, resolved.coordinate);
+          const activeFilter = urgencyFilterRef.current;
+          const itemsToFit =
+            activeFilter === 'all'
+              ? data
+              : data.filter((item) => item.status_urgensi === activeFilter);
+          if (fitTimerRef.current) clearTimeout(fitTimerRef.current);
+          fitTimerRef.current = setTimeout(() => {
+            fitTimerRef.current = null;
+            fitMapToMarkers(itemsToFit, resolved.coordinate);
           }, 250);
         }
       } catch (err) {
@@ -318,6 +355,10 @@ export function PetaPoskoScreen() {
       void loadData(!hasLoadedRef.current, !hasFittedRef.current);
       return () => {
         requestSeqRef.current += 1;
+        if (fitTimerRef.current) {
+          clearTimeout(fitTimerRef.current);
+          fitTimerRef.current = null;
+        }
       };
     }, [loadData])
   );
@@ -423,6 +464,7 @@ export function PetaPoskoScreen() {
                 ref={mapRef}
                 style={styles.map}
                 initialRegion={PADANG_REGION}
+                onMapReady={handleMapReady}
                 showsUserLocation={originSource === 'gps'}
                 showsMyLocationButton={false}
                 toolbarEnabled={false}>
