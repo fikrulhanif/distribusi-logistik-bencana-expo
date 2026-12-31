@@ -20,7 +20,6 @@ import { LokasiSerahTerimaCard } from '@/components/ui/LokasiSerahTerimaCard';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { Colors, MonoFont, Radius, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
-import type { Posko } from '@/types/admin';
 import type { PengirimanPosko } from '@/types/posko';
 import { getKondisiLabel, getPengirimanStatusMeta } from '@/utils/distribusi';
 import {
@@ -60,11 +59,6 @@ export function DetailRiwayatRelawanScreen() {
 
   const requestSeqRef = useRef(0);
   const [pengiriman, setPengiriman] = useState<PengirimanPosko | null>(null);
-  const [poskoCoordinate, setPoskoCoordinate] = useState<{
-    pengirimanId: number;
-    lat: number;
-    lng: number;
-  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -75,7 +69,6 @@ export function DetailRiwayatRelawanScreen() {
       requestSeqRef.current = requestId;
       if (!Number.isInteger(pengirimanId) || pengirimanId <= 0) {
         setPengiriman(null);
-        setPoskoCoordinate(null);
         setError('ID pengiriman tidak valid.');
         setLoading(false);
         setRefreshing(false);
@@ -83,38 +76,12 @@ export function DetailRiwayatRelawanScreen() {
       }
       if (showLoader) setLoading(true);
       try {
-        const [detailResult, poskoResult] = await Promise.allSettled([
-          api.get<PengirimanPosko>(`/pengiriman/${pengirimanId}`),
-          api.get<Posko[]>('/posko'),
-        ]);
+        const { data } = await api.get<PengirimanPosko>(
+          `/pengiriman/${pengirimanId}`
+        );
         if (requestSeqRef.current !== requestId) return;
-        if (detailResult.status === 'rejected') {
-          throw detailResult.reason;
-        }
-        const data = detailResult.value.data;
         setPengiriman(data);
         setError(null);
-
-        if (poskoResult.status === 'fulfilled') {
-          const posko = poskoResult.value.data.find(
-            (item) => item.id === data.posko_id
-          );
-          if (
-            posko &&
-            Number.isFinite(posko.lat) &&
-            Number.isFinite(posko.lng)
-          ) {
-            setPoskoCoordinate({
-              pengirimanId: data.id,
-              lat: posko.lat,
-              lng: posko.lng,
-            });
-          } else {
-            setPoskoCoordinate(null);
-          }
-        } else {
-          setPoskoCoordinate(null);
-        }
       } catch (err) {
         if (requestSeqRef.current !== requestId) return;
         setError(getApiErrorMessage(err, 'Gagal memuat detail pengiriman.'));
@@ -133,7 +100,6 @@ export function DetailRiwayatRelawanScreen() {
       void loadData(true);
       return () => {
         requestSeqRef.current += 1;
-        setPoskoCoordinate(null);
       };
     }, [loadData])
   );
@@ -145,10 +111,6 @@ export function DetailRiwayatRelawanScreen() {
     : null;
   const failedReported = activePengiriman?.dilaporkan_gagal_at != null;
   const fotoBuktiUrl = resolveFileUrl(activePengiriman?.foto_bukti_url);
-  const activePoskoCoordinate =
-    poskoCoordinate?.pengirimanId === activePengiriman?.id
-      ? poskoCoordinate
-      : null;
   const metodeLabel =
     activePengiriman?.metode_verifikasi === 'qr'
       ? 'QR Code'
@@ -375,8 +337,8 @@ export function DetailRiwayatRelawanScreen() {
               <LokasiSerahTerimaCard
                 lat={activePengiriman.lat_terima}
                 lng={activePengiriman.lng_terima}
-                poskoLat={activePoskoCoordinate?.lat ?? null}
-                poskoLng={activePoskoCoordinate?.lng ?? null}
+                poskoLat={activePengiriman.posko_lat}
+                poskoLng={activePengiriman.posko_lng}
               />
             ) : null}
           </>

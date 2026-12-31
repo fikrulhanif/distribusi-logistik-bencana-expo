@@ -273,6 +273,8 @@ class PengirimanOut(BaseModel):
     permintaan_id: int | None
     posko_id: int
     nama_posko: str
+    posko_lat: float | None = None
+    posko_lng: float | None = None
     admin_id: int
     relawan_id: int
     nama_relawan: str

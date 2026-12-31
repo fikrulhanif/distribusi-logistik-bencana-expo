@@ -59,6 +59,8 @@ export interface PengirimanPosko {
   permintaan_id: number | null;
   posko_id: number;
   nama_posko: string;
+  posko_lat: number | null;
+  posko_lng: number | null;
   admin_id: number;
   relawan_id: number;
   nama_relawan: string;

@@ -1020,9 +1020,14 @@ def _build_pengiriman_list_out(
     pengiriman_ids = [pengiriman.id for pengiriman in pengiriman_list]
     posko_ids = {pengiriman.posko_id for pengiriman in pengiriman_list}
     posko_rows = db.execute(
-        select(Posko.id, Posko.nama_posko).where(Posko.id.in_(posko_ids))
+        select(Posko.id, Posko.nama_posko, Posko.lat, Posko.lng).where(
+            Posko.id.in_(posko_ids)
+        )
     ).all()
-    nama_posko_map = {posko_id: nama for posko_id, nama in posko_rows}
+    posko_map = {
+        posko_id: (nama_posko, lat, lng)
+        for posko_id, nama_posko, lat, lng in posko_rows
+    }
 
     relawan_ids = {pengiriman.relawan_id for pengiriman in pengiriman_list}
     relawan_rows = db.execute(
@@ -1073,6 +1078,18 @@ def _build_pengiriman_list_out(
     result: list[PengirimanOut] = []
     for pengiriman in pengiriman_list:
         allocation = allocation_map.get(pengiriman.id)
+        posko_data = posko_map.get(pengiriman.posko_id)
+        nama_posko = posko_data[0] if posko_data else ""
+        posko_lat = (
+            float(posko_data[1])
+            if posko_data and posko_data[1] is not None
+            else None
+        )
+        posko_lng = (
+            float(posko_data[2])
+            if posko_data and posko_data[2] is not None
+            else None
+        )
         foto_bukti_url = (
             build_file_url(pengiriman.foto_bukti, user_id=file_url_user_id)
             if include_foto_url and pengiriman.foto_bukti
@@ -1085,7 +1102,9 @@ def _build_pengiriman_list_out(
                 kode_trx=pengiriman.kode_trx,
                 permintaan_id=pengiriman.permintaan_id,
                 posko_id=pengiriman.posko_id,
-                nama_posko=nama_posko_map.get(pengiriman.posko_id, ""),
+                nama_posko=nama_posko,
+                posko_lat=posko_lat,
+                posko_lng=posko_lng,
                 admin_id=pengiriman.admin_id,
                 relawan_id=pengiriman.relawan_id,
                 nama_relawan=nama_relawan_map.get(

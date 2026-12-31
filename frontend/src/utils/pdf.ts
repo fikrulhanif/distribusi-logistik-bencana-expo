@@ -23,6 +23,7 @@ import {
   formatDateRangeLabel,
   getPemenuhanColor,
 } from '@/utils/laporan';
+import { formatCoordinate } from '@/utils/maps';
 
 const BASE64_CHARS =
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -502,7 +503,16 @@ export function buildSuratJalanHtml(
           <td>${escapeHtml(metodeLabel)}</td>
           <td class="info-label">Tanggal Retur</td>
           <td>${escapeHtml(pengiriman.tgl_retur ? formatDateTime(pengiriman.tgl_retur) : '-')}</td>
-        </tr>
+        </tr>${
+          pengiriman.lat_terima !== null &&
+          pengiriman.lng_terima !== null
+            ? `
+        <tr>
+          <td class="info-label">Lokasi Serah-Terima</td>
+          <td colspan="3" class="mono">${escapeHtml(formatCoordinate(pengiriman.lat_terima))}, ${escapeHtml(formatCoordinate(pengiriman.lng_terima))}</td>
+        </tr>`
+            : ''
+        }
       </table>
 
       ${kendalaHtml}

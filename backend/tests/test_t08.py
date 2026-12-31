@@ -233,6 +233,8 @@ def test_list_detail_and_kode_rbac_and_secrets(client, db, base_data):
     detail_body = detail.json()
     assert detail_body["id"] == pid
     assert detail_body["nama_posko"] == "Posko Test"
+    assert detail_body["posko_lat"] == -0.9471
+    assert detail_body["posko_lng"] == 100.4172
     assert detail_body["nama_relawan"] == "Relawan Test"
     assert detail_body["pin_dibuka_admin_at"] is None
     assert detail_body["items"][0]["qty_kirim"] == 10.0
@@ -1264,6 +1266,41 @@ def test_parallel_konfirmasi_vs_retur_only_one_succeeds(
             assert list(test_upload_dir.iterdir()) == []
     finally:
         verify.close()
+
+
+def test_pengiriman_koordinat_posko_tersedia_saat_posko_nonaktif(
+    client, db, base_data
+):
+    posko = base_data["posko"]
+    relawan = base_data["relawan"]
+    b1 = base_data["barang1"]
+    admin_headers = _login(client, "admin@test.id")
+    relawan_headers = _login(client, "relawan@test.id")
+
+    body, _ = _create_pengiriman(
+        client,
+        db,
+        admin_headers,
+        posko_id=posko.id,
+        relawan_id=relawan.id,
+        items=[{"barang_id": b1.id, "qty_kirim": 5}],
+    )
+    pid = body["id"]
+
+    posko.is_active = False
+    db.commit()
+
+    detail = client.get(f"{API}/pengiriman/{pid}", headers=relawan_headers)
+    assert detail.status_code == 200, detail.text
+    detail_body = detail.json()
+    assert detail_body["posko_lat"] == -0.9471
+    assert detail_body["posko_lng"] == 100.4172
+
+    listing = client.get(f"{API}/pengiriman", headers=relawan_headers)
+    assert listing.status_code == 200, listing.text
+    listed = next(item for item in listing.json() if item["id"] == pid)
+    assert listed["posko_lat"] == -0.9471
+    assert listed["posko_lng"] == 100.4172
 
 
 def test_konfirmasi_radius_gps_opsional(client, db, base_data, monkeypatch):

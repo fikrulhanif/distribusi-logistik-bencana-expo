@@ -109,6 +109,8 @@ def test_create_pengiriman_happy_path_and_stock_ledger(client, db, base_data):
     assert body["permintaan_id"] == permintaan["id"]
     assert body["posko_id"] == posko.id
     assert body["nama_posko"] == "Posko Test"
+    assert body["posko_lat"] == -0.9471
+    assert body["posko_lng"] == 100.4172
     assert body["relawan_id"] == relawan.id
     assert body["admin_id"] == base_data["admin"].id
     assert body["status"] == "dalam_perjalanan"
