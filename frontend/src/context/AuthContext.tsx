@@ -1,14 +1,21 @@
+import { useRouter } from 'expo-router';
 import {
   createContext,
   useCallback,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
+import { Alert } from 'react-native';
 
-import { api } from '@/api/client';
+import {
+  api,
+  setUnauthorizedHandler,
+  type UnauthorizedReason,
+} from '@/api/client';
 import { clearToken, getToken, saveToken } from '@/api/storage';
 import type { AuthUser, LoginResponse } from '@/types/auth';
 
@@ -23,9 +30,48 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const router = useRouter();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const sessionActiveRef = useRef(false);
+  const unauthorizedHandledRef = useRef(false);
+
+  const logout = useCallback(async () => {
+    sessionActiveRef.current = false;
+    await clearToken();
+    setToken(null);
+    setUser(null);
+  }, []);
+
+  const handleUnauthorized = useCallback(
+    (reason: UnauthorizedReason) => {
+      if (!sessionActiveRef.current || unauthorizedHandledRef.current) return;
+      unauthorizedHandledRef.current = true;
+      sessionActiveRef.current = false;
+
+      void (async () => {
+        try {
+          await clearToken();
+        } finally {
+          setToken(null);
+          setUser(null);
+          router.replace('/login');
+          Alert.alert(
+            'Sesi Berakhir',
+            reason === 'account_inactive'
+              ? 'Akun Anda telah dinonaktifkan oleh Admin. Silakan hubungi Admin untuk mengaktifkannya kembali.'
+              : 'Sesi Anda telah berakhir. Silakan masuk kembali.'
+          );
+        }
+      })();
+    },
+    [router]
+  );
+
+  useEffect(() => {
+    return setUnauthorizedHandler(handleUnauthorized);
+  }, [handleUnauthorized]);
 
   useEffect(() => {
     let active = true;
@@ -42,12 +88,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         const { data } = await api.get<AuthUser>('/auth/me');
         if (active) {
+          sessionActiveRef.current = true;
+          unauthorizedHandledRef.current = false;
           setToken(storedToken);
           setUser(data);
         }
       } catch {
         await clearToken();
         if (active) {
+          sessionActiveRef.current = false;
           setToken(null);
           setUser(null);
         }
@@ -68,15 +117,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       password,
     });
     await saveToken(data.access_token);
+    sessionActiveRef.current = true;
+    unauthorizedHandledRef.current = false;
     setToken(data.access_token);
     setUser(data.user);
     return data.user;
-  }, []);
-
-  const logout = useCallback(async () => {
-    await clearToken();
-    setToken(null);
-    setUser(null);
   }, []);
 
   const value = useMemo<AuthContextValue>(

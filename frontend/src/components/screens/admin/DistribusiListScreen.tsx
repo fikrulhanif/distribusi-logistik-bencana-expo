@@ -38,7 +38,7 @@ import { ReturPengirimanModal } from './ReturPengirimanModal';
 type DistribusiFilter = 'permintaan_masuk' | 'dalam_perjalanan' | 'selesai_retur';
 
 const FILTER_OPTIONS: FilterChipOption<DistribusiFilter>[] = [
-  { label: 'Permintaan Masuk', value: 'permintaan_masuk' },
+  { label: 'Permintaan Aktif', value: 'permintaan_masuk' },
   { label: 'Dalam Perjalanan', value: 'dalam_perjalanan' },
   { label: 'Selesai / Retur', value: 'selesai_retur' },
 ];
@@ -166,9 +166,14 @@ export function DistribusiListScreen() {
     if (!normalizedQuery) return permintaanList;
     return permintaanList.filter((item) => {
       const catatan = item.catatan_lapangan ?? '';
+      const requestNumber = String(item.id);
+      const requestNumberWithHash = `#${item.id}`;
       return (
         item.nama_posko.toLowerCase().includes(normalizedQuery) ||
-        catatan.toLowerCase().includes(normalizedQuery)
+        catatan.toLowerCase().includes(normalizedQuery) ||
+        requestNumber.includes(normalizedQuery) ||
+        requestNumberWithHash.includes(normalizedQuery) ||
+        `permintaan ${requestNumberWithHash}`.includes(normalizedQuery)
       );
     });
   }, [normalizedQuery, permintaanList]);
@@ -196,7 +201,7 @@ export function DistribusiListScreen() {
   const isSearchEmpty = hasSearchQuery && hasUnfilteredData && isEmpty;
   const searchPlaceholder =
     statusFilter === 'permintaan_masuk'
-      ? 'Cari nama posko atau catatan...'
+      ? 'Cari nomor permintaan, posko, atau catatan...'
       : 'Cari kode TRX, posko, atau relawan...';
 
   return (
@@ -248,7 +253,7 @@ export function DistribusiListScreen() {
             autoCorrect={false}
             accessibilityLabel={
               statusFilter === 'permintaan_masuk'
-                ? 'Cari permintaan berdasarkan posko atau catatan'
+                ? 'Cari permintaan berdasarkan nomor permintaan, posko, atau catatan'
                 : 'Cari pengiriman berdasarkan kode TRX, posko, atau relawan'
             }
           />
