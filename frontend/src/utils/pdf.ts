@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { File, Paths } from 'expo-file-system';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 
@@ -43,6 +44,37 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
     output += hasB3 ? BASE64_CHARS[triplet & 0x3f] : '=';
   }
   return output;
+}
+
+function base64ToUint8Array(base64: string): Uint8Array {
+  const cleaned = base64.replace(/[^A-Za-z0-9+/=]/g, '');
+  const padding = cleaned.endsWith('==') ? 2 : cleaned.endsWith('=') ? 1 : 0;
+  const byteLength = Math.floor((cleaned.length * 3) / 4) - padding;
+  const bytes = new Uint8Array(byteLength);
+
+  let byteIndex = 0;
+  for (let i = 0; i < cleaned.length; i += 4) {
+    const c1 = BASE64_CHARS.indexOf(cleaned[i] ?? 'A');
+    const c2 = BASE64_CHARS.indexOf(cleaned[i + 1] ?? 'A');
+    const c3 =
+      cleaned[i + 2] === '=' ? 0 : BASE64_CHARS.indexOf(cleaned[i + 2] ?? 'A');
+    const c4 =
+      cleaned[i + 3] === '=' ? 0 : BASE64_CHARS.indexOf(cleaned[i + 3] ?? 'A');
+
+    const triplet = (c1 << 18) | (c2 << 12) | (c3 << 6) | c4;
+    if (byteIndex < byteLength) bytes[byteIndex++] = (triplet >> 16) & 0xff;
+    if (byteIndex < byteLength) bytes[byteIndex++] = (triplet >> 8) & 0xff;
+    if (byteIndex < byteLength) bytes[byteIndex++] = triplet & 0xff;
+  }
+  return bytes;
+}
+
+function buildSafePdfFileName(title: string): string {
+  const slug = title
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 60);
+  return `${slug || 'LogiSiaga_Dokumen'}_${Date.now()}.pdf`;
 }
 
 function escapeHtml(value: string | number | null | undefined): string {
@@ -109,20 +141,41 @@ async function resolveSuratJalanImage(
 }
 
 async function printAndShareHtml(html: string, dialogTitle: string): Promise<void> {
-  const { uri } = await Print.printToFileAsync({
+  const { uri, base64 } = await Print.printToFileAsync({
     html,
-    base64: false,
+    base64: true,
   });
+
+  let shareUri = uri;
+  if (base64) {
+    try {
+      const targetFile = new File(
+        Paths.cache,
+        buildSafePdfFileName(dialogTitle)
+      );
+      targetFile.create({ overwrite: true });
+      targetFile.write(base64ToUint8Array(base64));
+      shareUri = targetFile.uri;
+    } catch {
+      // Lanjut memakai uri bawaan jika penulisan ulang ke cache gagal.
+    }
+  }
+
   const canShare = await Sharing.isAvailableAsync();
   if (canShare) {
-    await Sharing.shareAsync(uri, {
-      mimeType: 'application/pdf',
-      dialogTitle,
-      UTI: 'com.adobe.pdf',
-    });
-    return;
+    try {
+      await Sharing.shareAsync(shareUri, {
+        mimeType: 'application/pdf',
+        dialogTitle,
+        UTI: 'com.adobe.pdf',
+      });
+      return;
+    } catch {
+      // Fallback ke dialog cetak / Simpan sebagai PDF bawaan OS.
+    }
   }
-  await Print.printAsync({ uri });
+
+  await Print.printAsync({ html });
 }
 
 const COMMON_CSS = `
