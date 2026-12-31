@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { isAxiosError } from 'axios';
 import * as Location from 'expo-location';
 import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -21,6 +21,7 @@ import { getApiErrorMessage } from '@/api/errors';
 import { BrandHeader } from '@/components/BrandHeader';
 import { BackLink } from '@/components/ui/BackLink';
 import { Badge } from '@/components/ui/Badge';
+import { DraftBanner } from '@/components/ui/DraftBanner';
 import { FormInput } from '@/components/ui/FormInput';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { Colors, MonoFont, Radius, Spacing } from '@/constants/theme';
@@ -28,6 +29,7 @@ import { useAuth } from '@/context/AuthContext';
 import type { VerifyProofResponse } from '@/types/ai';
 import type { PengirimanPosko } from '@/types/posko';
 import { getPengirimanStatusMeta } from '@/utils/distribusi';
+import { clearDraft, loadDraft, saveDraft } from '@/utils/draftStorage';
 import {
   formatDateTime,
   formatQuantity,
@@ -82,8 +84,74 @@ const KONDISI_OPTIONS: {
   },
 ];
 
+interface KonfirmasiSavedItem {
+  barangId: number;
+  qtyDiterimaText: string;
+  kondisi: KondisiBarang;
+}
+
+interface KonfirmasiFormDraft {
+  formItems: KonfirmasiSavedItem[];
+  catatanSelisih: string;
+}
+
+const KONFIRMASI_DRAFT_PREFIX = 'konfirmasi-pengiriman:';
+
+function buildKonfirmasiDraftKey(pengirimanId: number): string {
+  return `${KONFIRMASI_DRAFT_PREFIX}${pengirimanId}`;
+}
+
 function toInputString(value: number): string {
   return String(value);
+}
+
+function isKondisiBarang(value: unknown): value is KondisiBarang {
+  return value === 'baik' || value === 'rusak_sebagian' || value === 'kurang';
+}
+
+function parseKonfirmasiDraft(raw: unknown): KonfirmasiFormDraft | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  const rawItems = Array.isArray(record.formItems) ? record.formItems : [];
+  const formItems: KonfirmasiSavedItem[] = [];
+
+  for (const entry of rawItems) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Record<string, unknown>;
+    if (
+      typeof item.barangId !== 'number' ||
+      !Number.isInteger(item.barangId) ||
+      typeof item.qtyDiterimaText !== 'string'
+    ) {
+      continue;
+    }
+    formItems.push({
+      barangId: item.barangId,
+      qtyDiterimaText: item.qtyDiterimaText,
+      kondisi: isKondisiBarang(item.kondisi) ? item.kondisi : 'baik',
+    });
+  }
+
+  return {
+    formItems,
+    catatanSelisih:
+      typeof record.catatanSelisih === 'string' ? record.catatanSelisih : '',
+  };
+}
+
+function isKonfirmasiDraftMeaningful(
+  draft: KonfirmasiFormDraft,
+  baseItems: { barang_id: number; qty_kirim: number }[]
+): boolean {
+  if (draft.catatanSelisih.trim() !== '') return true;
+  return draft.formItems.some((saved) => {
+    const base = baseItems.find((item) => item.barang_id === saved.barangId);
+    if (!base) return false;
+    return (
+      saved.kondisi !== 'baik' ||
+      saved.qtyDiterimaText !== toInputString(base.qty_kirim)
+    );
+  });
 }
 
 export function KonfirmasiPengirimanScreen() {
@@ -117,6 +185,9 @@ export function KonfirmasiPengirimanScreen() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
+  const [draftReady, setDraftReady] = useState(false);
+  const [draftRestored, setDraftRestored] = useState(false);
+
   const resetFormInputs = useCallback(() => {
     setFoto(null);
     setVerifyResult(null);
@@ -132,6 +203,8 @@ export function KonfirmasiPengirimanScreen() {
     async (showLoader: boolean) => {
       const requestId = requestSeqRef.current + 1;
       requestSeqRef.current = requestId;
+      setDraftReady(false);
+      setDraftRestored(false);
       resetFormInputs();
       if (!Number.isInteger(pengirimanId) || pengirimanId <= 0) {
         setPengiriman(null);
@@ -146,18 +219,50 @@ export function KonfirmasiPengirimanScreen() {
         );
         if (requestSeqRef.current !== requestId) return;
         setPengiriman(data);
-        setFormItems(
-          data.items.map((item) => ({
-            barangId: item.barang_id,
-            namaBarang: item.nama_barang,
-            satuanDasar: item.satuan_dasar,
-            qtyKirim: item.qty_kirim,
-            qtyDiterimaText: toInputString(item.qty_kirim),
-            kondisi: 'baik',
-          }))
-        );
+
+        const defaultItems: ItemFormState[] = data.items.map((item) => ({
+          barangId: item.barang_id,
+          namaBarang: item.nama_barang,
+          satuanDasar: item.satuan_dasar,
+          qtyKirim: item.qty_kirim,
+          qtyDiterimaText: toInputString(item.qty_kirim),
+          kondisi: 'baik',
+        }));
+
+        let restoredDraft: KonfirmasiFormDraft | null = null;
+        if (data.status === 'dalam_perjalanan') {
+          restoredDraft = parseKonfirmasiDraft(
+            await loadDraft<unknown>(buildKonfirmasiDraftKey(pengirimanId))
+          );
+          if (requestSeqRef.current !== requestId) return;
+        }
+
+        if (
+          restoredDraft &&
+          isKonfirmasiDraftMeaningful(restoredDraft, data.items)
+        ) {
+          const savedByBarangId = new Map(
+            restoredDraft.formItems.map((item) => [item.barangId, item])
+          );
+          setFormItems(
+            defaultItems.map((item) => {
+              const saved = savedByBarangId.get(item.barangId);
+              if (!saved) return item;
+              return {
+                ...item,
+                qtyDiterimaText: saved.qtyDiterimaText,
+                kondisi: saved.kondisi,
+              };
+            })
+          );
+          setCatatanSelisih(restoredDraft.catatanSelisih);
+          setDraftRestored(true);
+        } else {
+          setFormItems(defaultItems);
+        }
         setItemQtyErrors({});
         setError(null);
+        setDraftReady(true);
       } catch (err) {
         if (requestSeqRef.current !== requestId) return;
         setError(getApiErrorMessage(err, 'Gagal memuat data pengiriman.'));
@@ -173,6 +278,7 @@ export function KonfirmasiPengirimanScreen() {
       void loadData(true);
       return () => {
         requestSeqRef.current += 1;
+        setDraftReady(false);
         setCameraVisible(false);
         setScannerVisible(false);
         setLaporVisible(false);
@@ -187,6 +293,48 @@ export function KonfirmasiPengirimanScreen() {
   const statusMeta = activePengiriman
     ? getPengirimanStatusMeta(activePengiriman.status)
     : null;
+
+  useEffect(() => {
+    if (!draftReady || !activePengiriman || activePengiriman.status !== 'dalam_perjalanan') {
+      return;
+    }
+    const key = buildKonfirmasiDraftKey(activePengiriman.id);
+    const payload: KonfirmasiFormDraft = {
+      formItems: formItems.map((item) => ({
+        barangId: item.barangId,
+        qtyDiterimaText: item.qtyDiterimaText,
+        kondisi: item.kondisi,
+      })),
+      catatanSelisih,
+    };
+    const timer = setTimeout(() => {
+      if (isKonfirmasiDraftMeaningful(payload, activePengiriman.items)) {
+        void saveDraft(key, payload);
+      } else {
+        void clearDraft(key);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [draftReady, activePengiriman, formItems, catatanSelisih]);
+
+  const handleDiscardDraft = () => {
+    if (!activePengiriman) return;
+    setFormItems(
+      activePengiriman.items.map((item) => ({
+        barangId: item.barang_id,
+        namaBarang: item.nama_barang,
+        satuanDasar: item.satuan_dasar,
+        qtyKirim: item.qty_kirim,
+        qtyDiterimaText: toInputString(item.qty_kirim),
+        kondisi: 'baik',
+      }))
+    );
+    setCatatanSelisih('');
+    setItemQtyErrors({});
+    setDraftRestored(false);
+    setFormError(null);
+    void clearDraft(buildKonfirmasiDraftKey(activePengiriman.id));
+  };
 
   const updateItemQty = (barangId: number, value: string) => {
     setFormItems((current) =>
@@ -343,6 +491,8 @@ export function KonfirmasiPengirimanScreen() {
         formData
       );
 
+      await clearDraft(buildKonfirmasiDraftKey(activePengiriman.id));
+      setDraftRestored(false);
       setPengiriman(data);
       resetFormInputs();
 
@@ -432,6 +582,10 @@ export function KonfirmasiPengirimanScreen() {
 
         {activePengiriman ? (
           <>
+            {isActive && draftRestored ? (
+              <DraftBanner onRemove={handleDiscardDraft} disabled={saving} />
+            ) : null}
+
             {error ? (
               <ErrorState message={error} onRetry={() => void loadData(true)} />
             ) : null}

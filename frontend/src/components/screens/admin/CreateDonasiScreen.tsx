@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { isAxiosError } from 'axios';
 import { randomUUID } from 'expo-crypto';
 import { useFocusEffect, type Href } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -22,6 +22,7 @@ import {
   type BuktiFoto,
 } from '@/components/screens/relawan/KameraBuktiModal';
 import { BackLink } from '@/components/ui/BackLink';
+import { DraftBanner } from '@/components/ui/DraftBanner';
 import { FormInput } from '@/components/ui/FormInput';
 import { KemasanHelper } from '@/components/ui/KemasanHelper';
 import { SelectField, type SelectOption } from '@/components/ui/SelectField';
@@ -29,6 +30,7 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews
 import { Colors, Radius, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
 import type { BarangLogistik, Donatur, TipeDonatur } from '@/types/admin';
+import { clearDraft, loadDraft, saveDraft } from '@/utils/draftStorage';
 import { formatQuantity, parseDecimalInput } from '@/utils/format';
 import { getHeaderSubtitle } from '@/utils/user';
 
@@ -46,8 +48,61 @@ const TIPE_LABEL: Record<TipeDonatur, string> = {
   individu: 'Individu',
 };
 
+const DONASI_DRAFT_KEY = 'create-donasi';
+
+interface DonasiFormDraft {
+  donaturId: number | null;
+  catatan: string;
+  items: DraftItem[];
+}
+
 function createDraftItem(): DraftItem {
   return { key: randomUUID(), barangId: null, qty: '' };
+}
+
+function isDonasiDraftMeaningful(draft: DonasiFormDraft): boolean {
+  return (
+    draft.donaturId !== null ||
+    draft.catatan.trim() !== '' ||
+    draft.items.some(
+      (item) =>
+        item.barangId !== null || item.qty.trim() !== '' || Boolean(item.aiHint)
+    )
+  );
+}
+
+function parseDonasiDraft(raw: unknown): DonasiFormDraft | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  const rawItems = Array.isArray(record.items) ? record.items : [];
+  const items: DraftItem[] = [];
+
+  for (const entry of rawItems) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Record<string, unknown>;
+    items.push({
+      key:
+        typeof item.key === 'string' && item.key.length > 0
+          ? item.key
+          : randomUUID(),
+      barangId:
+        typeof item.barangId === 'number' && Number.isFinite(item.barangId)
+          ? item.barangId
+          : null,
+      qty: typeof item.qty === 'string' ? item.qty : '',
+      aiHint: typeof item.aiHint === 'string' ? item.aiHint : null,
+      perluPilihManual: item.perluPilihManual === true,
+    });
+  }
+
+  return {
+    donaturId:
+      typeof record.donaturId === 'number' && Number.isFinite(record.donaturId)
+        ? record.donaturId
+        : null,
+    catatan: typeof record.catatan === 'string' ? record.catatan : '',
+    items: items.length > 0 ? items : [createDraftItem()],
+  };
 }
 
 export function CreateDonasiScreen() {
@@ -70,6 +125,51 @@ export function CreateDonasiScreen() {
   const [aiLoading, setAiLoading] = useState(false);
   const [aiDraftApplied, setAiDraftApplied] = useState(false);
   const [aiDonaturHint, setAiDonaturHint] = useState<string | null>(null);
+
+  const [draftHydrated, setDraftHydrated] = useState(false);
+  const [draftRestored, setDraftRestored] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const saved = parseDonasiDraft(await loadDraft<unknown>(DONASI_DRAFT_KEY));
+      if (cancelled) return;
+      if (saved && isDonasiDraftMeaningful(saved)) {
+        setDonaturId(saved.donaturId);
+        setCatatan(saved.catatan);
+        setItems(saved.items);
+        setDraftRestored(true);
+      }
+      setDraftHydrated(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!draftHydrated) return;
+    const payload: DonasiFormDraft = { donaturId, catatan, items };
+    const timer = setTimeout(() => {
+      if (isDonasiDraftMeaningful(payload)) {
+        void saveDraft(DONASI_DRAFT_KEY, payload);
+      } else {
+        void clearDraft(DONASI_DRAFT_KEY);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [draftHydrated, donaturId, catatan, items]);
+
+  const handleDiscardDraft = () => {
+    setDonaturId(null);
+    setCatatan('');
+    setItems([createDraftItem()]);
+    setAiDraftApplied(false);
+    setAiDonaturHint(null);
+    setFormError(null);
+    setDraftRestored(false);
+    void clearDraft(DONASI_DRAFT_KEY);
+  };
 
   const loadOptions = useCallback(async () => {
     setLoading(true);
@@ -193,6 +293,8 @@ export function CreateDonasiScreen() {
 
       await api.post('/donasi-masuk', formData);
 
+      await clearDraft(DONASI_DRAFT_KEY);
+      setDraftRestored(false);
       setClientRequestId(randomUUID());
       setDonaturId(null);
       setCatatan('');
@@ -311,6 +413,13 @@ export function CreateDonasiScreen() {
 
         {!loading && !error && !noMasterData ? (
           <>
+            {draftRestored ? (
+              <DraftBanner
+                onRemove={handleDiscardDraft}
+                disabled={saving || aiLoading}
+              />
+            ) : null}
+
             <View style={styles.aiCard}>
               <View style={styles.aiHeader}>
                 <Ionicons name="scan-outline" size={20} color={Colors.primary} />

@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { isAxiosError } from 'axios';
 import { randomUUID } from 'expo-crypto';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -18,6 +18,7 @@ import { api } from '@/api/client';
 import { getApiErrorMessage } from '@/api/errors';
 import { BrandHeader } from '@/components/BrandHeader';
 import { BackLink } from '@/components/ui/BackLink';
+import { DraftBanner } from '@/components/ui/DraftBanner';
 import { FormInput } from '@/components/ui/FormInput';
 import { KemasanHelper } from '@/components/ui/KemasanHelper';
 import { SelectField, type SelectOption } from '@/components/ui/SelectField';
@@ -25,6 +26,7 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews
 import { Colors, Radius, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
 import type { BarangLogistik } from '@/types/admin';
+import { clearDraft, loadDraft, saveDraft } from '@/utils/draftStorage';
 import { formatQuantity, parseDecimalInput } from '@/utils/format';
 import { getHeaderSubtitle } from '@/utils/user';
 
@@ -37,9 +39,65 @@ interface DraftItem {
 }
 
 const TAG_PRESETS = ['Air Bersih', 'Pangan', 'Kesehatan', 'Sanitasi', 'Hunian'];
+const PERMINTAAN_DRAFT_KEY = 'create-permintaan';
+
+interface PermintaanFormDraft {
+  catatanLapangan: string;
+  tagUrgensi: string[];
+  items: DraftItem[];
+}
 
 function createDraftItem(): DraftItem {
   return { key: randomUUID(), barangId: null, qty: '' };
+}
+
+function isPermintaanDraftMeaningful(draft: PermintaanFormDraft): boolean {
+  return (
+    draft.catatanLapangan.trim() !== '' ||
+    draft.tagUrgensi.length > 0 ||
+    draft.items.some(
+      (item) =>
+        item.barangId !== null || item.qty.trim() !== '' || Boolean(item.aiHint)
+    )
+  );
+}
+
+function parsePermintaanDraft(raw: unknown): PermintaanFormDraft | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  const rawItems = Array.isArray(record.items) ? record.items : [];
+  const items: DraftItem[] = [];
+
+  for (const entry of rawItems) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Record<string, unknown>;
+    items.push({
+      key:
+        typeof item.key === 'string' && item.key.length > 0
+          ? item.key
+          : randomUUID(),
+      barangId:
+        typeof item.barangId === 'number' && Number.isFinite(item.barangId)
+          ? item.barangId
+          : null,
+      qty: typeof item.qty === 'string' ? item.qty : '',
+      aiHint: typeof item.aiHint === 'string' ? item.aiHint : null,
+      perluPilihManual: item.perluPilihManual === true,
+    });
+  }
+
+  const tagUrgensi = Array.isArray(record.tagUrgensi)
+    ? record.tagUrgensi.filter(
+        (tag): tag is string => typeof tag === 'string' && tag.trim().length > 0
+      )
+    : [];
+
+  return {
+    catatanLapangan:
+      typeof record.catatanLapangan === 'string' ? record.catatanLapangan : '',
+    tagUrgensi: Array.from(new Set(tagUrgensi)),
+    items: items.length > 0 ? items : [createDraftItem()],
+  };
 }
 
 export function CreatePermintaanScreen() {
@@ -66,6 +124,57 @@ export function CreatePermintaanScreen() {
   const [aiMessageText, setAiMessageText] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [aiDraftApplied, setAiDraftApplied] = useState(false);
+
+  const [draftHydrated, setDraftHydrated] = useState(false);
+  const [draftRestored, setDraftRestored] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const saved = parsePermintaanDraft(
+        await loadDraft<unknown>(PERMINTAAN_DRAFT_KEY)
+      );
+      if (cancelled) return;
+      if (saved && isPermintaanDraftMeaningful(saved)) {
+        setCatatan(saved.catatanLapangan);
+        setTagUrgensi(saved.tagUrgensi);
+        setItems(saved.items);
+        setDraftRestored(true);
+      }
+      setDraftHydrated(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!draftHydrated) return;
+    const payload: PermintaanFormDraft = {
+      catatanLapangan: catatan,
+      tagUrgensi,
+      items,
+    };
+    const timer = setTimeout(() => {
+      if (isPermintaanDraftMeaningful(payload)) {
+        void saveDraft(PERMINTAAN_DRAFT_KEY, payload);
+      } else {
+        void clearDraft(PERMINTAAN_DRAFT_KEY);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [draftHydrated, catatan, tagUrgensi, items]);
+
+  const handleDiscardDraft = () => {
+    setCatatan('');
+    setTagUrgensi([]);
+    setCustomTag('');
+    setItems([createDraftItem()]);
+    setAiDraftApplied(false);
+    setFormError(null);
+    setDraftRestored(false);
+    void clearDraft(PERMINTAAN_DRAFT_KEY);
+  };
 
   const loadOptions = useCallback(async (showLoader: boolean) => {
     if (showLoader) setLoading(true);
@@ -259,6 +368,8 @@ export function CreatePermintaanScreen() {
         items: parsedItems,
       });
 
+      await clearDraft(PERMINTAAN_DRAFT_KEY);
+      setDraftRestored(false);
       resetForm();
       setSaving(false);
 
@@ -340,6 +451,13 @@ export function CreatePermintaanScreen() {
 
         {poskoId != null && !loading && !error && !noMasterData ? (
           <>
+            {draftRestored ? (
+              <DraftBanner
+                onRemove={handleDiscardDraft}
+                disabled={saving || aiLoading}
+              />
+            ) : null}
+
             <View style={styles.aiCard}>
               <Pressable
                 accessibilityRole="button"
