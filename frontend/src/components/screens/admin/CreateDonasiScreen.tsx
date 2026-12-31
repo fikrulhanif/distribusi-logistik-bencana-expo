@@ -30,7 +30,12 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews
 import { Colors, Radius, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
 import type { BarangLogistik, Donatur, TipeDonatur } from '@/types/admin';
-import { clearDraft, loadDraft, saveDraft } from '@/utils/draftStorage';
+import {
+  buildDraftKey,
+  clearDraft,
+  loadDraft,
+  saveDraft,
+} from '@/utils/draftStorage';
 import { formatQuantity, parseDecimalInput } from '@/utils/format';
 import { getHeaderSubtitle } from '@/utils/user';
 
@@ -47,8 +52,6 @@ const TIPE_LABEL: Record<TipeDonatur, string> = {
   komunitas: 'Komunitas',
   individu: 'Individu',
 };
-
-const DONASI_DRAFT_KEY = 'create-donasi';
 
 interface DonasiFormDraft {
   donaturId: number | null;
@@ -107,6 +110,7 @@ function parseDonasiDraft(raw: unknown): DonasiFormDraft | null {
 
 export function CreateDonasiScreen() {
   const { user } = useAuth();
+  const draftKey = buildDraftKey('create-donasi', user?.id);
   const [donaturList, setDonaturList] = useState<Donatur[]>([]);
   const [barangList, setBarangList] = useState<BarangLogistik[]>([]);
   const [loading, setLoading] = useState(true);
@@ -132,7 +136,7 @@ export function CreateDonasiScreen() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const saved = parseDonasiDraft(await loadDraft<unknown>(DONASI_DRAFT_KEY));
+      const saved = parseDonasiDraft(await loadDraft<unknown>(draftKey));
       if (cancelled) return;
       if (saved && isDonasiDraftMeaningful(saved)) {
         setDonaturId(saved.donaturId);
@@ -145,20 +149,20 @@ export function CreateDonasiScreen() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [draftKey]);
 
   useEffect(() => {
     if (!draftHydrated) return;
     const payload: DonasiFormDraft = { donaturId, catatan, items };
     const timer = setTimeout(() => {
       if (isDonasiDraftMeaningful(payload)) {
-        void saveDraft(DONASI_DRAFT_KEY, payload);
+        void saveDraft(draftKey, payload);
       } else {
-        void clearDraft(DONASI_DRAFT_KEY);
+        void clearDraft(draftKey);
       }
     }, 300);
     return () => clearTimeout(timer);
-  }, [draftHydrated, donaturId, catatan, items]);
+  }, [draftHydrated, draftKey, donaturId, catatan, items]);
 
   const handleDiscardDraft = () => {
     setDonaturId(null);
@@ -168,7 +172,7 @@ export function CreateDonasiScreen() {
     setAiDonaturHint(null);
     setFormError(null);
     setDraftRestored(false);
-    void clearDraft(DONASI_DRAFT_KEY);
+    void clearDraft(draftKey);
   };
 
   const loadOptions = useCallback(async () => {
@@ -293,7 +297,7 @@ export function CreateDonasiScreen() {
 
       await api.post('/donasi-masuk', formData);
 
-      await clearDraft(DONASI_DRAFT_KEY);
+      await clearDraft(draftKey);
       setDraftRestored(false);
       setClientRequestId(randomUUID());
       setDonaturId(null);

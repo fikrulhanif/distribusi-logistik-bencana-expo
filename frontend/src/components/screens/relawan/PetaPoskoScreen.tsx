@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Linking from 'expo-linking';
 import * as Location from 'expo-location';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, type Href } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -18,6 +18,7 @@ import MapView, { Marker, Polyline, type Region } from 'react-native-maps';
 import { api } from '@/api/client';
 import { getApiErrorMessage } from '@/api/errors';
 import { BrandHeader } from '@/components/BrandHeader';
+import { BackLink } from '@/components/ui/BackLink';
 import { FilterChips, type FilterChipOption } from '@/components/ui/FilterChips';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { Colors, MonoFont, Radius, Spacing } from '@/constants/theme';
@@ -176,7 +177,15 @@ async function resolveCurrentOrigin(): Promise<{
   }
 }
 
-export function PetaPoskoScreen() {
+interface PetaPoskoScreenProps {
+  showBackLink?: boolean;
+  fallbackHref?: Href;
+}
+
+export function PetaPoskoScreen({
+  showBackLink = false,
+  fallbackHref = '/beranda' as Href,
+}: PetaPoskoScreenProps) {
   const { user } = useAuth();
   const mapRef = useRef<MapView | null>(null);
   const mapReadyRef = useRef(false);
@@ -435,6 +444,7 @@ export function PetaPoskoScreen() {
             tintColor={Colors.primary}
           />
         }>
+        {showBackLink ? <BackLink fallbackHref={fallbackHref} /> : null}
         <View style={styles.titleBlock}>
           <Text style={styles.title}>Peta Posko Kota Padang</Text>
           <View style={styles.legendRow}>

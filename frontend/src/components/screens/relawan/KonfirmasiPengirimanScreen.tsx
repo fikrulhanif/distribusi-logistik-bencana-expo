@@ -29,7 +29,12 @@ import { useAuth } from '@/context/AuthContext';
 import type { VerifyProofResponse } from '@/types/ai';
 import type { PengirimanPosko } from '@/types/posko';
 import { getPengirimanStatusMeta } from '@/utils/distribusi';
-import { clearDraft, loadDraft, saveDraft } from '@/utils/draftStorage';
+import {
+  buildDraftKey,
+  clearDraft,
+  loadDraft,
+  saveDraft,
+} from '@/utils/draftStorage';
 import {
   formatDateTime,
   formatQuantity,
@@ -95,10 +100,11 @@ interface KonfirmasiFormDraft {
   catatanSelisih: string;
 }
 
-const KONFIRMASI_DRAFT_PREFIX = 'konfirmasi-pengiriman:';
-
-function buildKonfirmasiDraftKey(pengirimanId: number): string {
-  return `${KONFIRMASI_DRAFT_PREFIX}${pengirimanId}`;
+function buildKonfirmasiDraftKey(
+  pengirimanId: number,
+  userId?: number | null
+): string {
+  return buildDraftKey(`konfirmasi-pengiriman:${pengirimanId}`, userId);
 }
 
 function toInputString(value: number): string {
@@ -159,6 +165,7 @@ export function KonfirmasiPengirimanScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ id?: string }>();
   const pengirimanId = Number(params.id);
+  const draftKey = buildKonfirmasiDraftKey(pengirimanId, user?.id);
 
   const requestSeqRef = useRef(0);
 
@@ -232,9 +239,11 @@ export function KonfirmasiPengirimanScreen() {
         let restoredDraft: KonfirmasiFormDraft | null = null;
         if (data.status === 'dalam_perjalanan') {
           restoredDraft = parseKonfirmasiDraft(
-            await loadDraft<unknown>(buildKonfirmasiDraftKey(pengirimanId))
+            await loadDraft<unknown>(draftKey)
           );
           if (requestSeqRef.current !== requestId) return;
+        } else {
+          void clearDraft(draftKey);
         }
 
         if (
@@ -270,7 +279,7 @@ export function KonfirmasiPengirimanScreen() {
         if (requestSeqRef.current === requestId) setLoading(false);
       }
     },
-    [pengirimanId, resetFormInputs]
+    [draftKey, pengirimanId, resetFormInputs]
   );
 
   useFocusEffect(
@@ -298,7 +307,6 @@ export function KonfirmasiPengirimanScreen() {
     if (!draftReady || !activePengiriman || activePengiriman.status !== 'dalam_perjalanan') {
       return;
     }
-    const key = buildKonfirmasiDraftKey(activePengiriman.id);
     const payload: KonfirmasiFormDraft = {
       formItems: formItems.map((item) => ({
         barangId: item.barangId,
@@ -309,13 +317,13 @@ export function KonfirmasiPengirimanScreen() {
     };
     const timer = setTimeout(() => {
       if (isKonfirmasiDraftMeaningful(payload, activePengiriman.items)) {
-        void saveDraft(key, payload);
+        void saveDraft(draftKey, payload);
       } else {
-        void clearDraft(key);
+        void clearDraft(draftKey);
       }
     }, 300);
     return () => clearTimeout(timer);
-  }, [draftReady, activePengiriman, formItems, catatanSelisih]);
+  }, [draftReady, draftKey, activePengiriman, formItems, catatanSelisih]);
 
   const handleDiscardDraft = () => {
     if (!activePengiriman) return;
@@ -333,7 +341,7 @@ export function KonfirmasiPengirimanScreen() {
     setItemQtyErrors({});
     setDraftRestored(false);
     setFormError(null);
-    void clearDraft(buildKonfirmasiDraftKey(activePengiriman.id));
+    void clearDraft(draftKey);
   };
 
   const updateItemQty = (barangId: number, value: string) => {
@@ -491,7 +499,7 @@ export function KonfirmasiPengirimanScreen() {
         formData
       );
 
-      await clearDraft(buildKonfirmasiDraftKey(activePengiriman.id));
+      await clearDraft(draftKey);
       setDraftRestored(false);
       setPengiriman(data);
       resetFormInputs();

@@ -6,6 +6,12 @@ function buildDraftStorageKey(key: string): string {
   return `${DRAFT_PREFIX}${key}`;
 }
 
+export function buildDraftKey(scope: string, userId?: number | null): string {
+  const owner =
+    typeof userId === 'number' && Number.isFinite(userId) ? String(userId) : 'anon';
+  return `${scope}:${owner}`;
+}
+
 export async function saveDraft<T>(key: string, data: T): Promise<void> {
   try {
     await AsyncStorage.setItem(buildDraftStorageKey(key), JSON.stringify(data));

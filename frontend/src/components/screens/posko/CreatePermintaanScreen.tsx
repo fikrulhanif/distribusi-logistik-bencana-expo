@@ -26,7 +26,12 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews
 import { Colors, Radius, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
 import type { BarangLogistik } from '@/types/admin';
-import { clearDraft, loadDraft, saveDraft } from '@/utils/draftStorage';
+import {
+  buildDraftKey,
+  clearDraft,
+  loadDraft,
+  saveDraft,
+} from '@/utils/draftStorage';
 import { formatQuantity, parseDecimalInput } from '@/utils/format';
 import { getHeaderSubtitle } from '@/utils/user';
 
@@ -39,7 +44,6 @@ interface DraftItem {
 }
 
 const TAG_PRESETS = ['Air Bersih', 'Pangan', 'Kesehatan', 'Sanitasi', 'Hunian'];
-const PERMINTAAN_DRAFT_KEY = 'create-permintaan';
 
 interface PermintaanFormDraft {
   catatanLapangan: string;
@@ -104,6 +108,7 @@ export function CreatePermintaanScreen() {
   const { user } = useAuth();
   const router = useRouter();
   const poskoId = user?.role === 'posko' ? user.posko_id : null;
+  const draftKey = buildDraftKey('create-permintaan', user?.id);
 
   const hasLoadedRef = useRef(false);
 
@@ -131,9 +136,7 @@ export function CreatePermintaanScreen() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const saved = parsePermintaanDraft(
-        await loadDraft<unknown>(PERMINTAAN_DRAFT_KEY)
-      );
+      const saved = parsePermintaanDraft(await loadDraft<unknown>(draftKey));
       if (cancelled) return;
       if (saved && isPermintaanDraftMeaningful(saved)) {
         setCatatan(saved.catatanLapangan);
@@ -146,7 +149,7 @@ export function CreatePermintaanScreen() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [draftKey]);
 
   useEffect(() => {
     if (!draftHydrated) return;
@@ -157,13 +160,13 @@ export function CreatePermintaanScreen() {
     };
     const timer = setTimeout(() => {
       if (isPermintaanDraftMeaningful(payload)) {
-        void saveDraft(PERMINTAAN_DRAFT_KEY, payload);
+        void saveDraft(draftKey, payload);
       } else {
-        void clearDraft(PERMINTAAN_DRAFT_KEY);
+        void clearDraft(draftKey);
       }
     }, 300);
     return () => clearTimeout(timer);
-  }, [draftHydrated, catatan, tagUrgensi, items]);
+  }, [draftHydrated, draftKey, catatan, tagUrgensi, items]);
 
   const handleDiscardDraft = () => {
     setCatatan('');
@@ -173,7 +176,7 @@ export function CreatePermintaanScreen() {
     setAiDraftApplied(false);
     setFormError(null);
     setDraftRestored(false);
-    void clearDraft(PERMINTAAN_DRAFT_KEY);
+    void clearDraft(draftKey);
   };
 
   const loadOptions = useCallback(async (showLoader: boolean) => {
@@ -368,7 +371,7 @@ export function CreatePermintaanScreen() {
         items: parsedItems,
       });
 
-      await clearDraft(PERMINTAAN_DRAFT_KEY);
+      await clearDraft(draftKey);
       setDraftRestored(false);
       resetForm();
       setSaving(false);

@@ -19,6 +19,7 @@ export default function AdminLayout() {
         'mutasi-stok',
         'evaluasi-dss',
         'riwayat-donasi',
+        'peta-posko-admin',
         'master-kategori',
         'master-barang',
         'master-donatur',
