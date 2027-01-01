@@ -37,9 +37,12 @@ function safeDecode(value: string): string {
 /**
  * Mem-parsing koordinat dari teks clipboard:
  * 1. Pasangan koordinat langsung: "-0.9471234, 100.4171234"
- * 2. URL Google Maps dengan segmen "@lat,lng"
+ * 2. Parameter data Google Maps "!3dlat!4dlng" (koordinat pin lokasi sebenarnya)
  * 3. URL Google Maps dengan query "?q=lat,lng" atau "?query=lat,lng"
- * 4. Fallback parameter data Google Maps "!3dlat!4dlng"
+ * 4. URL Google Maps dengan segmen "@lat,lng" (pusat kamera)
+ *
+ * Urutan ini penting: pada URL tempat Google Maps, "@lat,lng" adalah pusat kamera
+ * sementara "!3d...!4d..." adalah koordinat pin lokasi sebenarnya.
  */
 export function parseCoordinatesFromText(text: string): ParsedCoordinates | null {
   const raw = text.trim();
@@ -54,11 +57,11 @@ export function parseCoordinatesFromText(text: string): ParsedCoordinates | null
   const variants = decoded === raw ? [raw] : [raw, decoded];
 
   for (const variant of variants) {
-    const atMatch = variant.match(
-      new RegExp(`@${COORD_TOKEN},\\s*${COORD_TOKEN}(?:[,/?#]|$)`)
+    const dataMatch = variant.match(
+      new RegExp(`[!&]3d${COORD_TOKEN}!4d${COORD_TOKEN}`)
     );
-    if (atMatch) {
-      const parsed = buildCoordinates(atMatch[1], atMatch[2]);
+    if (dataMatch) {
+      const parsed = buildCoordinates(dataMatch[1], dataMatch[2]);
       if (parsed) return parsed;
     }
 
@@ -72,11 +75,11 @@ export function parseCoordinatesFromText(text: string): ParsedCoordinates | null
       if (parsed) return parsed;
     }
 
-    const dataMatch = variant.match(
-      new RegExp(`[!&]3d${COORD_TOKEN}!4d${COORD_TOKEN}`)
+    const atMatch = variant.match(
+      new RegExp(`@${COORD_TOKEN},\\s*${COORD_TOKEN}(?:[,/?#]|$)`)
     );
-    if (dataMatch) {
-      const parsed = buildCoordinates(dataMatch[1], dataMatch[2]);
+    if (atMatch) {
+      const parsed = buildCoordinates(atMatch[1], atMatch[2]);
       if (parsed) return parsed;
     }
   }

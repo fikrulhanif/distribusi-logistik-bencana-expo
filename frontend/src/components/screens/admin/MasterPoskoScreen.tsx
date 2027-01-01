@@ -319,6 +319,7 @@ export function MasterPoskoScreen() {
           lng={lng}
           onChangeCoords={handleCoordsChange}
           onSuggestAddress={handleSuggestAddress}
+          disabled={saving}
         />
 
         <FormInput

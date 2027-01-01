@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as Location from 'expo-location';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -33,6 +33,7 @@ interface LocationPickerFieldProps {
   onChangeCoords: (lat: string, lng: string) => void;
   onSuggestAddress?: (address: string) => void;
   error?: string;
+  disabled?: boolean;
 }
 
 interface Coordinate {
@@ -106,12 +107,15 @@ export function LocationPickerField({
   onChangeCoords,
   onSuggestAddress,
   error,
+  disabled = false,
 }: LocationPickerFieldProps) {
   const mapRef = useRef<MapView | null>(null);
   const regionDeltaRef = useRef({
     latitudeDelta: 0.004,
     longitudeDelta: 0.004,
   });
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchRequestSeqRef = useRef(0);
 
   const [manualOpen, setManualOpen] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
@@ -130,7 +134,24 @@ export function LocationPickerField({
   const parsedLng = parseCoordinateValue(lng, -180, 180);
   const hasValidCoords = parsedLat !== null && parsedLng !== null;
 
+  const abortActiveSearch = (resetSearchingState: boolean) => {
+    searchRequestSeqRef.current += 1;
+    searchAbortRef.current?.abort();
+    searchAbortRef.current = null;
+    if (resetSearchingState) setSearching(false);
+  };
+
+  useEffect(() => {
+    return () => {
+      searchRequestSeqRef.current += 1;
+      searchAbortRef.current?.abort();
+      searchAbortRef.current = null;
+    };
+  }, []);
+
   const openMapModal = () => {
+    if (disabled) return;
+    abortActiveSearch(false);
     const startLat = parsedLat ?? PADANG_REGION.latitude;
     const startLng = parsedLng ?? PADANG_REGION.longitude;
     const delta = hasValidCoords ? 0.01 : PADANG_REGION.latitudeDelta;
@@ -155,24 +176,30 @@ export function LocationPickerField({
     setModalVisible(true);
   };
 
-  const moveCamera = (latitude: number, longitude: number, delta = 0.004) => {
+  const moveCamera = (
+    latitude: number,
+    longitude: number,
+    latitudeDelta = 0.004,
+    longitudeDelta = latitudeDelta
+  ) => {
     setCandidate({ latitude, longitude });
     regionDeltaRef.current = {
-      latitudeDelta: delta,
-      longitudeDelta: delta,
+      latitudeDelta,
+      longitudeDelta,
     };
     mapRef.current?.animateToRegion(
       {
         latitude,
         longitude,
-        latitudeDelta: delta,
-        longitudeDelta: delta,
+        latitudeDelta,
+        longitudeDelta,
       },
       300
     );
   };
 
   const handlePasteFromGoogleMaps = async () => {
+    if (disabled) return;
     try {
       const clipboardText = await Clipboard.getStringAsync();
       const parsed = parseCoordinatesFromText(clipboardText);
@@ -201,10 +228,14 @@ export function LocationPickerField({
     }
 
     Keyboard.dismiss();
+    abortActiveSearch(false);
+    const requestId = searchRequestSeqRef.current + 1;
+    searchRequestSeqRef.current = requestId;
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
     setSearching(true);
     setSearchError(null);
 
-    const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 12000);
     const url = `${NOMINATIM_SEARCH_URL}?format=json&limit=5&countrycodes=id&viewbox=100.25,-0.75,100.55,-1.15&q=${encodeURIComponent(query)}`;
 
@@ -213,10 +244,12 @@ export function LocationPickerField({
         headers: NOMINATIM_HEADERS,
         signal: controller.signal,
       });
+      if (searchRequestSeqRef.current !== requestId) return;
       if (!response.ok) {
         throw new Error(`Nominatim HTTP ${response.status}`);
       }
       const data: unknown = await response.json();
+      if (searchRequestSeqRef.current !== requestId) return;
       const rawResults = Array.isArray(data)
         ? (data as Partial<NominatimSearchResult>[])
         : [];
@@ -246,6 +279,7 @@ export function LocationPickerField({
       }
       setSearchResults(validResults);
     } catch (err) {
+      if (searchRequestSeqRef.current !== requestId) return;
       setSearchResults([]);
       const isAbort = err instanceof Error && err.name === 'AbortError';
       setSearchError(
@@ -255,7 +289,12 @@ export function LocationPickerField({
       );
     } finally {
       clearTimeout(timeoutId);
-      setSearching(false);
+      if (searchRequestSeqRef.current === requestId) {
+        if (searchAbortRef.current === controller) {
+          searchAbortRef.current = null;
+        }
+        setSearching(false);
+      }
     }
   };
 
@@ -355,7 +394,8 @@ export function LocationPickerField({
     moveCamera(
       latitude,
       longitude,
-      regionDeltaRef.current.latitudeDelta || 0.004
+      regionDeltaRef.current.latitudeDelta || 0.004,
+      regionDeltaRef.current.longitudeDelta || 0.004
     );
   };
 
@@ -366,7 +406,8 @@ export function LocationPickerField({
     moveCamera(
       coordinate.latitude,
       coordinate.longitude,
-      regionDeltaRef.current.latitudeDelta || 0.004
+      regionDeltaRef.current.latitudeDelta || 0.004,
+      regionDeltaRef.current.longitudeDelta || 0.004
     );
   };
 
@@ -395,6 +436,7 @@ export function LocationPickerField({
 
   const closeMapModal = () => {
     Keyboard.dismiss();
+    abortActiveSearch(true);
     setModalVisible(false);
   };
 
@@ -442,8 +484,13 @@ export function LocationPickerField({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Pilih di Peta"
+        disabled={disabled}
         onPress={openMapModal}
-        style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}>
+        style={({ pressed }) => [
+          styles.primaryButton,
+          pressed && styles.pressed,
+          disabled && styles.disabled,
+        ]}>
         <Ionicons name="map-outline" size={20} color={Colors.onPrimary} />
         <Text style={styles.primaryButtonText}>Pilih di Peta</Text>
       </Pressable>
@@ -451,18 +498,28 @@ export function LocationPickerField({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Tempel dari Google Maps"
+        disabled={disabled}
         onPress={() => void handlePasteFromGoogleMaps()}
-        style={({ pressed }) => [styles.outlineButton, pressed && styles.pressed]}>
+        style={({ pressed }) => [
+          styles.outlineButton,
+          pressed && styles.pressed,
+          disabled && styles.disabled,
+        ]}>
         <Ionicons name="clipboard-outline" size={20} color={Colors.primary} />
         <Text style={styles.outlineButtonText}>Tempel dari Google Maps</Text>
       </Pressable>
 
       <Pressable
         accessibilityRole="button"
-        accessibilityState={{ expanded: manualOpen }}
+        accessibilityState={{ expanded: manualOpen, disabled }}
         accessibilityLabel="Edit koordinat manual"
+        disabled={disabled}
         onPress={() => setManualOpen((prev) => !prev)}
-        style={({ pressed }) => [styles.collapseToggle, pressed && styles.pressed]}>
+        style={({ pressed }) => [
+          styles.collapseToggle,
+          pressed && styles.pressed,
+          disabled && styles.disabled,
+        ]}>
         <Text style={styles.collapseToggleText}>Edit koordinat manual</Text>
         <Ionicons
           name={manualOpen ? 'chevron-up' : 'chevron-down'}
@@ -480,6 +537,7 @@ export function LocationPickerField({
             placeholder="Contoh: -0.9471234"
             keyboardType="numbers-and-punctuation"
             helper="Rentang -90 sampai 90, maksimal 7 angka desimal."
+            editable={!disabled}
           />
           <FormInput
             label="Longitude"
@@ -488,6 +546,7 @@ export function LocationPickerField({
             placeholder="Contoh: 100.4171234"
             keyboardType="numbers-and-punctuation"
             helper="Rentang -180 sampai 180, maksimal 7 angka desimal."
+            editable={!disabled}
           />
         </View>
       ) : null}

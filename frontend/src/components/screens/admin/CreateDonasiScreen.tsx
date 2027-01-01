@@ -24,6 +24,7 @@ import {
 import { BackLink } from '@/components/ui/BackLink';
 import { DraftBanner } from '@/components/ui/DraftBanner';
 import { FormInput } from '@/components/ui/FormInput';
+import { FormModal } from '@/components/ui/FormModal';
 import { KemasanHelper } from '@/components/ui/KemasanHelper';
 import { SelectField, type SelectOption } from '@/components/ui/SelectField';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
@@ -52,6 +53,12 @@ const TIPE_LABEL: Record<TipeDonatur, string> = {
   komunitas: 'Komunitas',
   individu: 'Individu',
 };
+
+const TIPE_OPTIONS: { label: string; value: TipeDonatur }[] = [
+  { label: 'Instansi', value: 'instansi' },
+  { label: 'Komunitas', value: 'komunitas' },
+  { label: 'Individu', value: 'individu' },
+];
 
 interface DonasiFormDraft {
   donaturId: number | null;
@@ -128,7 +135,19 @@ export function CreateDonasiScreen() {
   const [cameraVisible, setCameraVisible] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiDraftApplied, setAiDraftApplied] = useState(false);
-  const [aiDonaturHint, setAiDonaturHint] = useState<string | null>(null);
+  const [aiSuggestedDonaturName, setAiSuggestedDonaturName] = useState<string | null>(
+    null
+  );
+
+  const [donaturModalVisible, setDonaturModalVisible] = useState(false);
+  const [newNamaDonatur, setNewNamaDonatur] = useState('');
+  const [newTipeDonatur, setNewTipeDonatur] = useState<TipeDonatur>('individu');
+  const [newKontakDonatur, setNewKontakDonatur] = useState('');
+  const [savingDonatur, setSavingDonatur] = useState(false);
+  const [donaturFormError, setDonaturFormError] = useState<string | null>(null);
+  const [donaturSuccessMessage, setDonaturSuccessMessage] = useState<string | null>(
+    null
+  );
 
   const [draftHydrated, setDraftHydrated] = useState(false);
   const [draftRestored, setDraftRestored] = useState(false);
@@ -169,7 +188,8 @@ export function CreateDonasiScreen() {
     setCatatan('');
     setItems([createDraftItem()]);
     setAiDraftApplied(false);
-    setAiDonaturHint(null);
+    setAiSuggestedDonaturName(null);
+    setDonaturSuccessMessage(null);
     setFormError(null);
     setDraftRestored(false);
     void clearDraft(draftKey);
@@ -236,6 +256,59 @@ export function CreateDonasiScreen() {
     setItems((current) =>
       current.length <= 1 ? current : current.filter((item) => item.key !== key)
     );
+  };
+
+  const openAddDonaturModal = (prefillName?: string) => {
+    setNewNamaDonatur(prefillName ?? '');
+    setNewTipeDonatur('individu');
+    setNewKontakDonatur('');
+    setDonaturFormError(null);
+    setDonaturSuccessMessage(null);
+    setDonaturModalVisible(true);
+  };
+
+  const closeAddDonaturModal = () => {
+    if (savingDonatur) return;
+    setDonaturModalVisible(false);
+    setDonaturFormError(null);
+  };
+
+  const handleSaveDonatur = async () => {
+    if (savingDonatur) return;
+    const trimmedName = newNamaDonatur.trim();
+    if (trimmedName.length < 2) {
+      setDonaturFormError('Nama donatur minimal 2 karakter.');
+      return;
+    }
+
+    setSavingDonatur(true);
+    setDonaturFormError(null);
+    try {
+      const payload = {
+        nama_donatur: trimmedName,
+        tipe: newTipeDonatur,
+        kontak: newKontakDonatur.trim() || null,
+      };
+      const { data } = await api.post<Donatur>('/donatur', payload);
+
+      setDonaturList((current) => {
+        const next = [...current.filter((item) => item.id !== data.id), data];
+        next.sort((a, b) => a.nama_donatur.localeCompare(b.nama_donatur, 'id'));
+        return next;
+      });
+      setDonaturId(data.id);
+      setDonaturModalVisible(false);
+      setDonaturFormError(null);
+      setDonaturSuccessMessage(
+        `Donatur "${data.nama_donatur}" berhasil ditambahkan dan dipilih.`
+      );
+      setAiSuggestedDonaturName(null);
+      if (formError) setFormError(null);
+    } catch (err) {
+      setDonaturFormError(getApiErrorMessage(err, 'Gagal menyimpan data donatur.'));
+    } finally {
+      setSavingDonatur(false);
+    }
   };
 
   const handleSubmit = async () => {
@@ -305,7 +378,8 @@ export function CreateDonasiScreen() {
       setItems([createDraftItem()]);
       setNotaFoto(null);
       setAiDraftApplied(false);
-      setAiDonaturHint(null);
+      setAiSuggestedDonaturName(null);
+      setDonaturSuccessMessage(null);
       setIdConflict(false);
       setSaving(false);
 
@@ -326,16 +400,15 @@ export function CreateDonasiScreen() {
     setNotaFoto(foto);
     setAiLoading(true);
     setFormError(null);
-    setAiDonaturHint(null);
+    setAiSuggestedDonaturName(null);
+    setDonaturSuccessMessage(null);
     try {
       const result = await requestOcrManifest(foto);
       if (result.donatur_id !== null) {
         setDonaturId(result.donatur_id);
-        setAiDonaturHint(null);
-      } else if (result.nama_donatur) {
-        setAiDonaturHint(
-          `Donatur terbaca: "${result.nama_donatur}". Pilih donatur aktif yang sesuai secara manual.`
-        );
+        setAiSuggestedDonaturName(null);
+      } else if (result.nama_donatur && result.nama_donatur.trim().length > 0) {
+        setAiSuggestedDonaturName(result.nama_donatur.trim());
       }
       if (result.catatan) {
         setCatatan(result.catatan);
@@ -387,7 +460,7 @@ export function CreateDonasiScreen() {
     );
   };
 
-  const noMasterData = !loading && !error && (donaturList.length === 0 || barangList.length === 0);
+  const noMasterData = !loading && !error && barangList.length === 0;
 
   return (
     <View style={styles.screen}>
@@ -411,7 +484,7 @@ export function CreateDonasiScreen() {
           <EmptyState
             icon="cube-outline"
             title="Data Master Belum Lengkap"
-            message="Pastikan minimal satu donatur aktif dan satu barang logistik aktif tersedia di menu Master sebelum mencatat donasi."
+            message="Pastikan minimal satu barang logistik aktif tersedia di menu Master sebelum mencatat donasi."
           />
         ) : null}
 
@@ -482,17 +555,66 @@ export function CreateDonasiScreen() {
                 options={donaturOptions}
                 onSelect={(value) => {
                   setDonaturId(Number(value));
-                  setAiDonaturHint(null);
+                  setAiSuggestedDonaturName(null);
+                  setDonaturSuccessMessage(null);
                   if (formError) setFormError(null);
                 }}
                 searchable
                 modalTitle="Pilih Donatur"
                 searchPlaceholder="Cari nama donatur..."
                 emptyMessage="Belum ada donatur aktif."
-                disabled={saving || aiLoading}
+                disabled={saving || aiLoading || savingDonatur}
               />
-              {aiDonaturHint ? (
-                <Text style={styles.aiItemHint}>{aiDonaturHint}</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Tambah Donatur Baru"
+                disabled={saving || aiLoading || savingDonatur}
+                onPress={() => openAddDonaturModal()}
+                style={({ pressed }) => [
+                  styles.addDonaturButton,
+                  pressed && styles.pressed,
+                  (saving || aiLoading || savingDonatur) && styles.disabled,
+                ]}>
+                <Ionicons name="person-add-outline" size={18} color={Colors.primary} />
+                <Text style={styles.addDonaturButtonText}>+ Tambah Donatur Baru</Text>
+              </Pressable>
+              {donaturSuccessMessage ? (
+                <View style={styles.successBox} accessibilityLiveRegion="polite">
+                  <Ionicons
+                    name="checkmark-circle-outline"
+                    size={18}
+                    color={Colors.onSuccessContainer}
+                  />
+                  <Text style={styles.successText}>{donaturSuccessMessage}</Text>
+                </View>
+              ) : null}
+              {aiSuggestedDonaturName ? (
+                <View style={styles.suggestionBox} accessibilityLiveRegion="polite">
+                  <View style={styles.suggestionHeader}>
+                    <Ionicons
+                      name="alert-circle-outline"
+                      size={18}
+                      color={Colors.statusSiaga}
+                    />
+                    <Text style={styles.suggestionText}>
+                      {`Donatur dari nota belum terdaftar: "${aiSuggestedDonaturName}".`}
+                    </Text>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Daftarkan ${aiSuggestedDonaturName} sebagai Donatur Baru`}
+                    disabled={saving || aiLoading || savingDonatur}
+                    onPress={() => openAddDonaturModal(aiSuggestedDonaturName)}
+                    style={({ pressed }) => [
+                      styles.suggestionButton,
+                      pressed && styles.pressed,
+                      (saving || aiLoading || savingDonatur) && styles.disabled,
+                    ]}>
+                    <Text style={styles.suggestionButtonText}>
+                      {`+ Daftarkan '${aiSuggestedDonaturName}' sebagai Donatur Baru`}
+                    </Text>
+                  </Pressable>
+                </View>
               ) : null}
               <FormInput
                 label="Catatan (Opsional)"
@@ -664,6 +786,70 @@ export function CreateDonasiScreen() {
           void handleNotaCaptured(foto);
         }}
       />
+
+      <FormModal
+        visible={donaturModalVisible}
+        title="Tambah Donatur Cepat"
+        onClose={closeAddDonaturModal}
+        onSubmit={() => void handleSaveDonatur()}
+        submitLabel="Simpan Donatur"
+        submitting={savingDonatur}
+        error={donaturFormError}>
+        <FormInput
+          label="Nama Donatur"
+          value={newNamaDonatur}
+          onChangeText={(value) => {
+            setNewNamaDonatur(value);
+            if (donaturFormError) setDonaturFormError(null);
+          }}
+          placeholder="Contoh: Komunitas Peduli Padang"
+          editable={!savingDonatur}
+          maxLength={120}
+        />
+        <View style={styles.tipeField}>
+          <Text style={styles.tipeLabel}>Tipe Donatur</Text>
+          <View style={styles.tipeRow}>
+            {TIPE_OPTIONS.map((option) => {
+              const isSelected = newTipeDonatur === option.value;
+              return (
+                <Pressable
+                  key={option.value}
+                  accessibilityRole="button"
+                  accessibilityState={{
+                    selected: isSelected,
+                    disabled: savingDonatur,
+                  }}
+                  disabled={savingDonatur}
+                  onPress={() => setNewTipeDonatur(option.value)}
+                  style={({ pressed }) => [
+                    styles.tipeChip,
+                    isSelected && styles.tipeChipSelected,
+                    pressed && styles.pressed,
+                    savingDonatur && styles.disabled,
+                  ]}>
+                  <Text
+                    style={[
+                      styles.tipeChipText,
+                      isSelected && styles.tipeChipTextSelected,
+                    ]}>
+                    {option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+        <FormInput
+          label="Kontak (Opsional)"
+          value={newKontakDonatur}
+          onChangeText={setNewKontakDonatur}
+          placeholder="Contoh: 0812xxxx, email, atau nama PIC"
+          keyboardType="default"
+          editable={!savingDonatur}
+          maxLength={50}
+          helper="Nomor HP, email, atau nama PIC donatur."
+        />
+      </FormModal>
     </View>
   );
 }
@@ -699,6 +885,111 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.outlineVariant,
     backgroundColor: Colors.surface,
+  },
+  addDonaturButton: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    backgroundColor: Colors.surface,
+  },
+  addDonaturButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.primary,
+  },
+  successBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+    borderRadius: Radius.md,
+    backgroundColor: Colors.successContainer,
+  },
+  successText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    lineHeight: 18,
+    color: Colors.onSuccessContainer,
+  },
+  suggestionBox: {
+    gap: Spacing.sm,
+    padding: Spacing.md,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.statusSiaga,
+    backgroundColor: Colors.warningContainer,
+  },
+  suggestionHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: Spacing.sm,
+  },
+  suggestionText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    lineHeight: 18,
+    color: Colors.onWarningContainer,
+  },
+  suggestionButton: {
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    backgroundColor: Colors.surface,
+  },
+  suggestionButtonText: {
+    textAlign: 'center',
+    fontSize: 14,
+    fontWeight: '600',
+    lineHeight: 20,
+    color: Colors.primary,
+  },
+  tipeField: {
+    gap: Spacing.xs,
+  },
+  tipeLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.text,
+  },
+  tipeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.sm,
+  },
+  tipeChip: {
+    minHeight: 48,
+    paddingHorizontal: Spacing.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    borderColor: Colors.outlineVariant,
+    backgroundColor: Colors.surface,
+  },
+  tipeChipSelected: {
+    borderColor: Colors.primary,
+    backgroundColor: Colors.primary,
+  },
+  tipeChipText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+  },
+  tipeChipTextSelected: {
+    color: Colors.onPrimary,
   },
   sectionHeader: {
     marginTop: Spacing.sm,
