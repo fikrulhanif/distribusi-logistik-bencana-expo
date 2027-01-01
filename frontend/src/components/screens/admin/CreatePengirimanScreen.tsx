@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { isAxiosError } from 'axios';
 import { randomUUID } from 'expo-crypto';
 import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -54,6 +54,29 @@ const QUICK_REASON_PRESETS = [
 
 function buildAutoPrefillAlasan(permintaanId: number): string {
   return `Memenuhi permintaan posko #${permintaanId} yang telah disetujui`;
+}
+
+function computeTopRecommendation(poskoList: PoskoPetaItem[]): {
+  topPosko: PoskoPetaItem | null;
+  topRecommendedIds: Set<number>;
+} {
+  const deficitPoskos = poskoList.filter(
+    (posko) => posko.rincian_bobot.s_defisit > 0
+  );
+  const topCandidate = deficitPoskos[0] ?? null;
+  const topScore = topCandidate?.skor_prioritas ?? null;
+  const recommendedIds = new Set<number>();
+  if (topCandidate && topScore !== null) {
+    for (const posko of deficitPoskos) {
+      if (Math.abs(posko.skor_prioritas - topScore) < 0.0001) {
+        recommendedIds.add(posko.id);
+      }
+    }
+  }
+  return {
+    topPosko: topCandidate ?? (poskoList.length > 0 ? poskoList[0] : null),
+    topRecommendedIds: recommendedIds,
+  };
 }
 
 function isEligiblePermintaan(item: PermintaanPosko): boolean {
@@ -141,7 +164,6 @@ export function CreatePengirimanScreen() {
   const requestSeqRef = useRef(0);
   const hasLoadedRef = useRef(false);
   const lastPrefillParamRef = useRef<number | null>(null);
-  const autoPrefillRef = useRef<string | null>(null);
 
   const [poskoList, setPoskoList] = useState<PoskoPetaItem[]>([]);
   const [relawanList, setRelawanList] = useState<UserAccount[]>([]);
@@ -157,6 +179,7 @@ export function CreatePengirimanScreen() {
   const [relawanId, setRelawanId] = useState<number | null>(null);
   const [permintaanId, setPermintaanId] = useState<number | null>(null);
   const [alasanOverride, setAlasanOverride] = useState('');
+  const [alasanIsAuto, setAlasanIsAuto] = useState(false);
   const [overrideError, setOverrideError] = useState<string | null>(null);
   const [items, setItems] = useState<DraftItem[]>(() => [createDraftItem()]);
   const [saving, setSaving] = useState(false);
@@ -238,8 +261,18 @@ export function CreatePengirimanScreen() {
                 pengirimanRes.data
               )
             );
-            autoPrefillRef.current = null;
-            setAlasanOverride('');
+            const { topRecommendedIds: recommendedIds } =
+              computeTopRecommendation(poskoRes.data);
+            const needsOverride =
+              recommendedIds.size > 0 && !recommendedIds.has(found.posko_id);
+            if (needsOverride) {
+              setAlasanOverride(buildAutoPrefillAlasan(found.id));
+              setAlasanIsAuto(true);
+              setOverrideError(null);
+            } else {
+              setAlasanOverride('');
+              setAlasanIsAuto(false);
+            }
           }
         }
       } catch (err) {
@@ -272,59 +305,16 @@ export function CreatePengirimanScreen() {
     [poskoList, poskoId]
   );
 
-  const { topPosko, topRecommendedIds } = useMemo(() => {
-    const deficitPoskos = poskoList.filter(
-      (posko) => posko.rincian_bobot.s_defisit > 0
-    );
-    const topCandidate = deficitPoskos[0] ?? null;
-    const topScore = topCandidate?.skor_prioritas ?? null;
-    const recommendedIds = new Set<number>();
-    if (topCandidate && topScore !== null) {
-      for (const posko of deficitPoskos) {
-        if (Math.abs(posko.skor_prioritas - topScore) < 0.0001) {
-          recommendedIds.add(posko.id);
-        }
-      }
-    }
-    return {
-      topPosko: topCandidate ?? (poskoList.length > 0 ? poskoList[0] : null),
-      topRecommendedIds: recommendedIds,
-    };
-  }, [poskoList]);
+  const { topPosko, topRecommendedIds } = useMemo(
+    () => computeTopRecommendation(poskoList),
+    [poskoList]
+  );
 
   const isOverride = Boolean(
     selectedPosko &&
       topRecommendedIds.size > 0 &&
       !topRecommendedIds.has(selectedPosko.id)
   );
-
-  useEffect(() => {
-    if (isOverride && permintaanId !== null) {
-      const prefill = buildAutoPrefillAlasan(permintaanId);
-      setAlasanOverride((current) => {
-        const isAutoText =
-          autoPrefillRef.current !== null && current === autoPrefillRef.current;
-        if (current.trim() === '' || isAutoText) {
-          autoPrefillRef.current = prefill;
-          return prefill;
-        }
-        return current;
-      });
-      return;
-    }
-    setAlasanOverride((current) => {
-      const isAutoText =
-        autoPrefillRef.current !== null && current === autoPrefillRef.current;
-      if (isAutoText) {
-        autoPrefillRef.current = null;
-        return '';
-      }
-      if (current.trim() === '') {
-        autoPrefillRef.current = null;
-      }
-      return current;
-    });
-  }, [isOverride, permintaanId]);
 
   const linkedPermintaan = useMemo(() => {
     if (permintaanId === null) return null;
@@ -462,7 +452,7 @@ export function CreatePengirimanScreen() {
     setPoskoId(nextId);
     setPermintaanId(null);
     setItems([createDraftItem()]);
-    autoPrefillRef.current = null;
+    setAlasanIsAuto(false);
     setAlasanOverride('');
     setOverrideError(null);
     if (formError) setFormError(null);
@@ -476,6 +466,10 @@ export function CreatePengirimanScreen() {
         setPermintaanId(null);
         setItems([createDraftItem()]);
       }
+      if (alasanIsAuto) {
+        setAlasanOverride('');
+        setAlasanIsAuto(false);
+      }
       if (formError) setFormError(null);
       return;
     }
@@ -483,6 +477,14 @@ export function CreatePengirimanScreen() {
     if (!linked) return;
     setPermintaanId(linked.id);
     setItems(buildPermintaanDraftItems(linked, barangList, pengirimanList));
+    if (
+      isOverride &&
+      (alasanIsAuto || alasanOverride.trim() === '')
+    ) {
+      setAlasanOverride(buildAutoPrefillAlasan(linked.id));
+      setAlasanIsAuto(true);
+      setOverrideError(null);
+    }
     if (formError) setFormError(null);
   };
 
@@ -641,7 +643,7 @@ export function CreatePengirimanScreen() {
       setPoskoId(null);
       setRelawanId(null);
       setPermintaanId(null);
-      autoPrefillRef.current = null;
+      setAlasanIsAuto(false);
       setAlasanOverride('');
       setOverrideError(null);
       setItems([createDraftItem()]);
@@ -771,17 +773,26 @@ export function CreatePengirimanScreen() {
                             accessibilityLabel={`Pilih alasan: ${preset}`}
                             disabled={saving}
                             onPress={() => {
-                              autoPrefillRef.current = null;
+                              setAlasanIsAuto(false);
                               setAlasanOverride(preset);
                               if (overrideError) setOverrideError(null);
                               if (formError) setFormError(null);
                             }}
                             style={({ pressed }) => [
                               styles.presetChip,
+                              alasanOverride.trim() === preset &&
+                                styles.presetChipSelected,
                               pressed && styles.pressed,
                               saving && styles.disabled,
                             ]}>
-                            <Text style={styles.presetChipText}>{preset}</Text>
+                            <Text
+                              style={[
+                                styles.presetChipText,
+                                alasanOverride.trim() === preset &&
+                                  styles.presetChipTextSelected,
+                              ]}>
+                              {preset}
+                            </Text>
                           </Pressable>
                         ))}
                       </View>
@@ -789,12 +800,7 @@ export function CreatePengirimanScreen() {
                         label="Alasan Memilih Posko Ini"
                         value={alasanOverride}
                         onChangeText={(value) => {
-                          if (
-                            autoPrefillRef.current !== null &&
-                            value !== autoPrefillRef.current
-                          ) {
-                            autoPrefillRef.current = null;
-                          }
+                          if (alasanIsAuto) setAlasanIsAuto(false);
                           setAlasanOverride(value);
                           if (overrideError) setOverrideError(null);
                           if (formError) setFormError(null);
@@ -1130,10 +1136,17 @@ const styles = StyleSheet.create({
     borderColor: Colors.primary,
     backgroundColor: Colors.surface,
   },
+  presetChipSelected: {
+    backgroundColor: Colors.primaryContainer,
+    borderColor: Colors.primary,
+  },
   presetChipText: {
     fontSize: 12,
     fontWeight: '600',
     color: Colors.primary,
+  },
+  presetChipTextSelected: {
+    color: Colors.onPrimaryContainer,
   },
   sectionHeader: {
     marginTop: Spacing.sm,

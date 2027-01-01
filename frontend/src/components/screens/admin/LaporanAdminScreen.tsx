@@ -678,7 +678,7 @@ export function LaporanAdminScreen() {
                 ) : null}
               </View>
               <Text style={styles.navSubtitle}>
-                Perbandingan saran prioritas SAW yang sesuai prioritas vs
+                Perbandingan pengiriman yang sesuai rekomendasi SAW vs
                 dialihkan admin.
               </Text>
             </View>
