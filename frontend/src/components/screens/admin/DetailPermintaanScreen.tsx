@@ -20,9 +20,10 @@ import { Badge } from '@/components/ui/Badge';
 import { FormInput } from '@/components/ui/FormInput';
 import { FormModal } from '@/components/ui/FormModal';
 import { ErrorState, LoadingState } from '@/components/ui/StateViews';
-import { Colors, Radius, Spacing } from '@/constants/theme';
+import { Colors, MonoFont, Radius, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
 import type { PermintaanPosko } from '@/types/posko';
+import { getPengirimanStatusMeta } from '@/utils/distribusi';
 import { formatDateTime, formatQuantity } from '@/utils/format';
 import { getPermintaanStatusMeta } from '@/utils/posko';
 import { getHeaderSubtitle } from '@/utils/user';
@@ -90,9 +91,12 @@ export function DetailPermintaanScreen() {
     ? getPermintaanStatusMeta(activePermintaan.status)
     : null;
   const canDecide = activePermintaan?.status === 'menunggu' && processing === null;
+  const isFullyAllocated = activePermintaan?.semua_sudah_dialokasikan === true;
   const canCreatePengiriman =
-    activePermintaan?.status === 'disetujui' ||
-    activePermintaan?.status === 'diproses_sebagian';
+    (activePermintaan?.status === 'disetujui' ||
+      activePermintaan?.status === 'diproses_sebagian') &&
+    !isFullyAllocated;
+  const pengirimanTerkait = activePermintaan?.pengiriman_terkait ?? [];
 
   const submitDecision = async (keputusan: Keputusan, alasan?: string) => {
     if (!activePermintaan || processing !== null) return;
@@ -264,15 +268,105 @@ export function DetailPermintaanScreen() {
                 return (
                   <View
                     key={item.id}
-                    style={[styles.itemRow, !isLast && styles.rowDivider]}>
+                    style={[styles.itemBlock, !isLast && styles.rowDivider]}>
                     <Text style={styles.itemName}>{item.nama_barang}</Text>
-                    <Text style={styles.itemQty}>
-                      {formatQuantity(item.qty_minta)} {item.satuan_dasar}
-                    </Text>
+                    <View style={styles.progressGrid}>
+                      <View style={styles.progressCell}>
+                        <Text style={styles.progressLabel}>Diminta</Text>
+                        <Text style={styles.progressValue}>
+                          {formatQuantity(item.qty_minta)} {item.satuan_dasar}
+                        </Text>
+                      </View>
+                      <View style={styles.progressCell}>
+                        <Text style={styles.progressLabel}>Dalam Perjalanan</Text>
+                        <Text style={styles.progressValue}>
+                          {formatQuantity(item.qty_dalam_perjalanan)}{' '}
+                          {item.satuan_dasar}
+                        </Text>
+                      </View>
+                      <View style={styles.progressCell}>
+                        <Text style={styles.progressLabel}>Diterima</Text>
+                        <Text style={styles.progressValue}>
+                          {formatQuantity(item.qty_diterima)} {item.satuan_dasar}
+                        </Text>
+                      </View>
+                      <View style={styles.progressCell}>
+                        <Text style={styles.progressLabel}>Sisa</Text>
+                        <Text style={styles.progressValue}>
+                          {formatQuantity(item.qty_sisa)} {item.satuan_dasar}
+                        </Text>
+                      </View>
+                    </View>
                   </View>
                 );
               })}
             </View>
+
+            {isFullyAllocated && activePermintaan.status !== 'selesai' ? (
+              <View style={styles.infoBanner}>
+                <Ionicons
+                  name="information-circle-outline"
+                  size={18}
+                  color={Colors.primary}
+                />
+                <Text style={styles.infoBannerText}>
+                  Seluruh barang pada permintaan ini sedang dalam perjalanan.
+                  Pantau progresnya melalui surat jalan terkait di bawah.
+                </Text>
+              </View>
+            ) : null}
+
+            {pengirimanTerkait.length > 0 ? (
+              <>
+                <View style={styles.sectionHeader}>
+                  <Text style={styles.sectionTitle}>Surat Jalan Terkait</Text>
+                  <Text style={styles.sectionHint}>
+                    {pengirimanTerkait.length} Surat Jalan
+                  </Text>
+                </View>
+                <View style={styles.card}>
+                  {pengirimanTerkait.map((pengiriman, index) => {
+                    const meta = getPengirimanStatusMeta(pengiriman.status);
+                    const isLast = index === pengirimanTerkait.length - 1;
+                    const kodeLabel =
+                      pengiriman.kode_trx ?? `#${pengiriman.id}`;
+                    return (
+                      <Pressable
+                        key={pengiriman.id}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Buka detail surat jalan ${kodeLabel}`}
+                        onPress={() =>
+                          router.push(
+                            `/detail-pengiriman?id=${pengiriman.id}` as Href
+                          )
+                        }
+                        style={({ pressed }) => [
+                          styles.shipmentRow,
+                          !isLast && styles.rowDivider,
+                          pressed && styles.pressed,
+                        ]}>
+                        <View style={styles.shipmentRowText}>
+                          <Ionicons
+                            name="document-text-outline"
+                            size={18}
+                            color={Colors.primary}
+                          />
+                          <Text style={styles.shipmentCode}>{kodeLabel}</Text>
+                        </View>
+                        <View style={styles.shipmentRowMeta}>
+                          <Badge label={meta.label} tone={meta.tone} />
+                          <Ionicons
+                            name="chevron-forward"
+                            size={16}
+                            color={Colors.outline}
+                          />
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </>
+            ) : null}
 
             {activePermintaan.alasan_tolak ? (
               <View style={styles.rejectedBox}>
@@ -496,29 +590,82 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
     fontVariant: ['tabular-nums'],
   },
-  itemRow: {
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.md,
-    paddingVertical: Spacing.sm,
+  itemBlock: {
+    gap: Spacing.sm,
+    paddingVertical: Spacing.md,
   },
   rowDivider: {
     borderBottomWidth: 1,
     borderBottomColor: Colors.outlineVariant,
   },
   itemName: {
-    flex: 1,
-    fontSize: 14,
-    fontWeight: '600',
-    color: Colors.text,
-  },
-  itemQty: {
     fontSize: 14,
     fontWeight: '700',
     color: Colors.text,
+  },
+  progressGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.sm,
+  },
+  progressCell: {
+    width: '47%',
+    gap: 2,
+    padding: Spacing.sm,
+    borderRadius: Radius.md,
+    backgroundColor: Colors.surfaceLow,
+  },
+  progressLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.outline,
+  },
+  progressValue: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.text,
     fontVariant: ['tabular-nums'],
+  },
+  infoBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: Spacing.sm,
+    padding: Spacing.md,
+    borderRadius: Radius.lg,
+    backgroundColor: Colors.primaryContainer,
+  },
+  infoBannerText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 18,
+    color: Colors.primary,
+  },
+  shipmentRow: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+    paddingVertical: Spacing.sm,
+  },
+  shipmentRowText: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  shipmentCode: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.primary,
+    fontFamily: MonoFont,
+    fontVariant: ['tabular-nums'],
+  },
+  shipmentRowMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
   },
   rejectedBox: {
     flexDirection: 'row',

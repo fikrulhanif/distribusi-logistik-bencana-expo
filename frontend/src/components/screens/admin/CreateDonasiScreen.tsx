@@ -259,7 +259,7 @@ export function CreateDonasiScreen() {
   };
 
   const openAddDonaturModal = (prefillName?: string) => {
-    setNewNamaDonatur(prefillName ?? '');
+    setNewNamaDonatur((prefillName ?? '').trim().slice(0, 120));
     setNewTipeDonatur('individu');
     setNewKontakDonatur('');
     setDonaturFormError(null);
@@ -278,6 +278,10 @@ export function CreateDonasiScreen() {
     const trimmedName = newNamaDonatur.trim();
     if (trimmedName.length < 2) {
       setDonaturFormError('Nama donatur minimal 2 karakter.');
+      return;
+    }
+    if (trimmedName.length > 120) {
+      setDonaturFormError('Nama donatur maksimal 120 karakter.');
       return;
     }
 

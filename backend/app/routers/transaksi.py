@@ -17,7 +17,7 @@ from fastapi import (
     status,
 )
 from pydantic import TypeAdapter, ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -63,6 +63,7 @@ from app.schemas.transaksi import (
     PengirimanItemIn,
     PengirimanOut,
     PermintaanItemIn,
+    PermintaanPengirimanRingkasOut,
     PermintaanPoskoCreate,
     PermintaanPoskoOut,
     ReturPengirimanIn,
@@ -724,6 +725,89 @@ def _find_existing_permintaan(
     )
 
 
+def _load_permintaan_progress(
+    db: Session, permintaan_ids: list[int]
+) -> dict[tuple[int, int], tuple[Decimal, Decimal]]:
+    if not permintaan_ids:
+        return {}
+
+    rows = db.execute(
+        select(
+            Pengiriman.permintaan_id,
+            DetailPengiriman.barang_id,
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            Pengiriman.status == "dalam_perjalanan",
+                            DetailPengiriman.qty_kirim,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            Pengiriman.status.in_(
+                                ("terkirim_utuh", "terkirim_sebagian")
+                            ),
+                            func.coalesce(DetailPengiriman.qty_diterima, 0),
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+        )
+        .join(
+            Pengiriman,
+            Pengiriman.id == DetailPengiriman.pengiriman_id,
+        )
+        .where(Pengiriman.permintaan_id.in_(permintaan_ids))
+        .group_by(Pengiriman.permintaan_id, DetailPengiriman.barang_id)
+    ).all()
+    return {
+        (permintaan_id, barang_id): (
+            Decimal(str(qty_dalam_perjalanan)),
+            Decimal(str(qty_diterima)),
+        )
+        for permintaan_id, barang_id, qty_dalam_perjalanan, qty_diterima in rows
+    }
+
+
+def _load_pengiriman_terkait(
+    db: Session, permintaan_ids: list[int]
+) -> dict[int, list[PermintaanPengirimanRingkasOut]]:
+    grouped: dict[int, list[PermintaanPengirimanRingkasOut]] = {
+        permintaan_id: [] for permintaan_id in permintaan_ids
+    }
+    if not permintaan_ids:
+        return grouped
+
+    rows = db.execute(
+        select(
+            Pengiriman.id,
+            Pengiriman.permintaan_id,
+            Pengiriman.kode_trx,
+            Pengiriman.status,
+        )
+        .where(Pengiriman.permintaan_id.in_(permintaan_ids))
+        .order_by(Pengiriman.id.desc())
+    ).all()
+    for pengiriman_id, permintaan_id, kode_trx, status_value in rows:
+        grouped[permintaan_id].append(
+            PermintaanPengirimanRingkasOut(
+                id=pengiriman_id,
+                kode_trx=kode_trx,
+                status=status_value,
+            )
+        )
+    return grouped
+
+
 def _load_permintaan_items(
     db: Session, permintaan_ids: list[int]
 ) -> dict[int, list[DetailPermintaanOut]]:
@@ -733,6 +817,7 @@ def _load_permintaan_items(
     if not permintaan_ids:
         return grouped
 
+    progress = _load_permintaan_progress(db, permintaan_ids)
     detail_rows = db.execute(
         select(DetailPermintaanPosko, BarangLogistik)
         .join(
@@ -746,6 +831,14 @@ def _load_permintaan_items(
         )
     ).all()
     for detail, barang in detail_rows:
+        qty_minta = Decimal(str(detail.qty_minta))
+        qty_dalam_perjalanan, qty_diterima = progress.get(
+            (detail.permintaan_id, detail.barang_id),
+            (Decimal("0"), Decimal("0")),
+        )
+        qty_sisa = qty_minta - qty_dalam_perjalanan - qty_diterima
+        if qty_sisa < Decimal("0"):
+            qty_sisa = Decimal("0")
         grouped[detail.permintaan_id].append(
             DetailPermintaanOut(
                 id=detail.id,
@@ -753,6 +846,9 @@ def _load_permintaan_items(
                 nama_barang=barang.nama_barang,
                 satuan_dasar=barang.satuan_dasar,
                 qty_minta=float(detail.qty_minta),
+                qty_dalam_perjalanan=qty_dalam_perjalanan,
+                qty_diterima=qty_diterima,
+                qty_sisa=qty_sisa,
             )
         )
     return grouped
@@ -763,7 +859,11 @@ def _to_permintaan_out(
     *,
     nama_posko: str,
     items: list[DetailPermintaanOut],
+    pengiriman_terkait: list[PermintaanPengirimanRingkasOut],
 ) -> PermintaanPoskoOut:
+    semua_sudah_dialokasikan = bool(items) and all(
+        item.qty_sisa <= Decimal("0") for item in items
+    )
     return PermintaanPoskoOut(
         id=permintaan.id,
         client_request_id=permintaan.client_request_id,
@@ -778,23 +878,15 @@ def _to_permintaan_out(
         alasan_tolak=permintaan.alasan_tolak,
         tgl_minta=permintaan.tgl_minta,
         items=items,
+        semua_sudah_dialokasikan=semua_sudah_dialokasikan,
+        pengiriman_terkait=pengiriman_terkait,
     )
 
 
 def _build_permintaan_out(
     db: Session, permintaan: PermintaanPosko
 ) -> PermintaanPoskoOut:
-    nama_posko = db.scalar(
-        select(Posko.nama_posko).where(Posko.id == permintaan.posko_id)
-    )
-    if nama_posko is None:
-        nama_posko = ""
-    items_by_permintaan = _load_permintaan_items(db, [permintaan.id])
-    return _to_permintaan_out(
-        permintaan,
-        nama_posko=nama_posko,
-        items=items_by_permintaan[permintaan.id],
-    )
+    return _build_permintaan_list_out(db, [permintaan])[0]
 
 
 def _build_permintaan_list_out(
@@ -810,12 +902,14 @@ def _build_permintaan_list_out(
     ).all()
     nama_posko_map = {posko_id: nama for posko_id, nama in posko_rows}
     items_map = _load_permintaan_items(db, permintaan_ids)
+    pengiriman_map = _load_pengiriman_terkait(db, permintaan_ids)
 
     return [
         _to_permintaan_out(
             permintaan,
             nama_posko=nama_posko_map.get(permintaan.posko_id, ""),
             items=items_map[permintaan.id],
+            pengiriman_terkait=pengiriman_map.get(permintaan.id, []),
         )
         for permintaan in permintaan_list
     ]

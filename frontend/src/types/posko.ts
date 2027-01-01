@@ -11,6 +11,15 @@ export interface DetailPermintaanItem {
   nama_barang: string;
   satuan_dasar: string;
   qty_minta: number;
+  qty_dalam_perjalanan: number;
+  qty_diterima: number;
+  qty_sisa: number;
+}
+
+export interface PermintaanPengirimanRingkas {
+  id: number;
+  kode_trx: string | null;
+  status: string;
 }
 
 export interface PermintaanPosko {
@@ -27,6 +36,8 @@ export interface PermintaanPosko {
   alasan_tolak: string | null;
   tgl_minta: string;
   items: DetailPermintaanItem[];
+  semua_sudah_dialokasikan: boolean;
+  pengiriman_terkait: PermintaanPengirimanRingkas[];
 }
 
 export interface StokPoskoItem {

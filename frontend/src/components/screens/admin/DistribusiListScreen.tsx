@@ -84,7 +84,14 @@ export function DistribusiListScreen() {
           const { data } = await api.get<PermintaanPosko[]>('/permintaan-posko');
           if (requestSeqRef.current !== requestId) return;
           setPermintaanList(
-            data.filter((item) => ACTIVE_PERMINTAAN_STATUSES.has(item.status))
+            data.filter((item) => {
+              if (!ACTIVE_PERMINTAAN_STATUSES.has(item.status)) return false;
+              const isAllocated =
+                item.semua_sudah_dialokasikan === true &&
+                (item.status === 'disetujui' ||
+                  item.status === 'diproses_sebagian');
+              return !isAllocated;
+            })
           );
         } else {
           const { data } = await api.get<PengirimanPosko[]>('/pengiriman', {

@@ -6,6 +6,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    field_serializer,
     field_validator,
     model_validator,
 )
@@ -178,6 +179,19 @@ class DetailPermintaanOut(BaseModel):
     nama_barang: str
     satuan_dasar: str
     qty_minta: float
+    qty_dalam_perjalanan: Decimal = Decimal("0")
+    qty_diterima: Decimal = Decimal("0")
+    qty_sisa: Decimal = Decimal("0")
+
+    @field_serializer("qty_dalam_perjalanan", "qty_diterima", "qty_sisa")
+    def serialize_qty(self, value: Decimal) -> float:
+        return float(value)
+
+
+class PermintaanPengirimanRingkasOut(BaseModel):
+    id: int
+    kode_trx: str | None
+    status: str
 
 
 class PermintaanPoskoOut(BaseModel):
@@ -194,6 +208,10 @@ class PermintaanPoskoOut(BaseModel):
     alasan_tolak: str | None
     tgl_minta: UtcDatetime
     items: list[DetailPermintaanOut]
+    semua_sudah_dialokasikan: bool = False
+    pengiriman_terkait: list[PermintaanPengirimanRingkasOut] = Field(
+        default_factory=list
+    )
 
 
 class KeputusanPermintaanIn(BaseModel):

@@ -46,7 +46,10 @@ function createDraftItem(): DraftItem {
 }
 
 function isEligiblePermintaan(item: PermintaanPosko): boolean {
-  return item.status === 'disetujui' || item.status === 'diproses_sebagian';
+  return (
+    (item.status === 'disetujui' || item.status === 'diproses_sebagian') &&
+    item.semua_sudah_dialokasikan !== true
+  );
 }
 
 function computeSisaPermintaan(
@@ -56,6 +59,9 @@ function computeSisaPermintaan(
 ): number {
   const detail = permintaan.items.find((item) => item.barang_id === barangId);
   if (!detail) return 0;
+  if (typeof detail.qty_sisa === 'number' && Number.isFinite(detail.qty_sisa)) {
+    return detail.qty_sisa > 0 ? Number(detail.qty_sisa.toFixed(2)) : 0;
+  }
 
   let delivered = 0;
   let transit = 0;
@@ -180,14 +186,37 @@ export function CreatePengirimanScreen() {
             (item) => item.id === paramPermintaanId
           );
           if (!found) {
-            setFormError(
-              `Permintaan #${paramPermintaanId} tidak dapat ditautkan karena statusnya tidak disetujui atau sudah selesai.`
+            const rawPermintaan = permintaanRes.data.find(
+              (item) => item.id === paramPermintaanId
             );
+            setPermintaanId(null);
+            setItems([createDraftItem()]);
+            if (!rawPermintaan) {
+              setFormError(
+                `Permintaan #${paramPermintaanId} tidak ditemukan atau sudah dihapus.`
+              );
+            } else if (
+              rawPermintaan.semua_sudah_dialokasikan &&
+              (rawPermintaan.status === 'disetujui' ||
+                rawPermintaan.status === 'diproses_sebagian')
+            ) {
+              setFormError(
+                `Seluruh barang pada permintaan #${paramPermintaanId} sudah dibuatkan surat jalan dan sedang dalam perjalanan. Tidak ada sisa barang yang dapat dikirim; pantau progresnya melalui menu Distribusi.`
+              );
+            } else {
+              const statusLabel = getPermintaanStatusMeta(
+                rawPermintaan.status
+              ).label;
+              setFormError(
+                `Permintaan #${paramPermintaanId} tidak dapat ditautkan karena berstatus ${statusLabel}.`
+              );
+            }
           } else if (!poskoRes.data.some((posko) => posko.id === found.posko_id)) {
             setFormError(
               `Posko untuk permintaan #${paramPermintaanId} sudah tidak aktif.`
             );
           } else {
+            setFormError(null);
             setPoskoId(found.posko_id);
             setPermintaanId(found.id);
             setItems(
