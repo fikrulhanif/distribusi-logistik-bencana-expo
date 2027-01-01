@@ -371,14 +371,16 @@ export function optimizeDeliveryRoute(
 }
 
 export function buildGoogleMapsMultiStopUrl(
-  origin: GeoCoordinate,
+  origin: GeoCoordinate | null,
   stops: GeoCoordinate[]
 ): string | null {
   if (stops.length === 0) return null;
 
-  const originParam = `${origin.latitude},${origin.longitude}`;
+  const originQuery = origin
+    ? `&origin=${origin.latitude},${origin.longitude}`
+    : '';
   if (stops.length === 1) {
-    return `https://www.google.com/maps/dir/?api=1&origin=${originParam}&destination=${stops[0].latitude},${stops[0].longitude}&travelmode=driving`;
+    return `https://www.google.com/maps/dir/?api=1${originQuery}&destination=${stops[0].latitude},${stops[0].longitude}&travelmode=driving`;
   }
 
   const destination = stops[stops.length - 1];
@@ -387,7 +389,7 @@ export function buildGoogleMapsMultiStopUrl(
     .map((stop) => `${stop.latitude},${stop.longitude}`)
     .join('%7C');
 
-  return `https://www.google.com/maps/dir/?api=1&origin=${originParam}&destination=${destination.latitude},${destination.longitude}&waypoints=${waypoints}&travelmode=driving`;
+  return `https://www.google.com/maps/dir/?api=1${originQuery}&destination=${destination.latitude},${destination.longitude}&waypoints=${waypoints}&travelmode=driving`;
 }
 
 export function buildRouteCacheKey(

@@ -397,12 +397,24 @@ export function PetaPoskoScreen({
           hasInitializedModeRef.current = true;
         }
 
-        if (freshStops.length > 0) {
+        const freshOptimizedRoute =
+          freshStops.length > 0
+            ? optimizeDeliveryRoute(
+                resolved.coordinate,
+                freshStops,
+                routeModeRef.current
+              )
+            : null;
+
+        if (freshOptimizedRoute && freshOptimizedRoute.stops.length > 0) {
           setSelectedStopPoskoId((prev) => {
-            if (prev !== null && freshStops.some((stop) => stop.poskoId === prev)) {
+            if (
+              prev !== null &&
+              freshOptimizedRoute.stops.some((stop) => stop.poskoId === prev)
+            ) {
               return prev;
             }
-            return freshStops[0].poskoId;
+            return freshOptimizedRoute.stops[0].poskoId;
           });
         } else {
           setSelectedStopPoskoId(null);
@@ -417,15 +429,15 @@ export function PetaPoskoScreen({
           if (fitTimerRef.current) clearTimeout(fitTimerRef.current);
           fitTimerRef.current = setTimeout(() => {
             fitTimerRef.current = null;
-            if (isRelawan && effectiveMode === 'tugas' && freshStops.length > 0) {
-              const route = optimizeDeliveryRoute(
-                resolved.coordinate,
-                freshStops,
-                routeModeRef.current
-              );
+            if (
+              isRelawan &&
+              effectiveMode === 'tugas' &&
+              freshOptimizedRoute &&
+              freshOptimizedRoute.stops.length > 0
+            ) {
               fitMapToCoordinates([
                 resolved.coordinate,
-                ...route.stops.map((stop) => ({
+                ...freshOptimizedRoute.stops.map((stop) => ({
                   latitude: stop.latitude,
                   longitude: stop.longitude,
                 })),
@@ -586,7 +598,7 @@ export function PetaPoskoScreen({
 
   const handleOpenMultiStopMaps = () => {
     const url = buildGoogleMapsMultiStopUrl(
-      origin,
+      originSource === 'gps' ? origin : null,
       optimizedRoute.stops.map((stop) => ({
         latitude: stop.latitude,
         longitude: stop.longitude,

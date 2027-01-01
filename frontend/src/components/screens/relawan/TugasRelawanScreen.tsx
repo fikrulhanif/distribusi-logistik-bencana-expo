@@ -190,7 +190,7 @@ export function TugasRelawanScreen() {
 
   const handleOpenMultiStopMaps = async () => {
     const url = buildGoogleMapsMultiStopUrl(
-      origin,
+      originSource === 'gps' ? origin : null,
       optimizedRoute.stops.map((stop) => ({
         latitude: stop.latitude,
         longitude: stop.longitude,
