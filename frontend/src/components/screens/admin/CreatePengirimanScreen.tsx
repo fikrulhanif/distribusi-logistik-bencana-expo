@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { isAxiosError } from 'axios';
 import { randomUUID } from 'expo-crypto';
 import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -43,6 +43,17 @@ interface DraftItem {
 
 function createDraftItem(): DraftItem {
   return { key: randomUUID(), barangId: null, qty: '' };
+}
+
+const QUICK_REASON_PRESETS = [
+  'Memenuhi permintaan posko yang disetujui',
+  'Akses ke posko prioritas terputus',
+  'Stok sesuai kebutuhan posko ini',
+  'Efisiensi rute armada searah',
+];
+
+function buildAutoPrefillAlasan(permintaanId: number): string {
+  return `Memenuhi permintaan posko #${permintaanId} yang telah disetujui`;
 }
 
 function isEligiblePermintaan(item: PermintaanPosko): boolean {
@@ -130,6 +141,7 @@ export function CreatePengirimanScreen() {
   const requestSeqRef = useRef(0);
   const hasLoadedRef = useRef(false);
   const lastPrefillParamRef = useRef<number | null>(null);
+  const autoPrefillRef = useRef<string | null>(null);
 
   const [poskoList, setPoskoList] = useState<PoskoPetaItem[]>([]);
   const [relawanList, setRelawanList] = useState<UserAccount[]>([]);
@@ -226,6 +238,7 @@ export function CreatePengirimanScreen() {
                 pengirimanRes.data
               )
             );
+            autoPrefillRef.current = null;
             setAlasanOverride('');
           }
         }
@@ -285,6 +298,34 @@ export function CreatePengirimanScreen() {
       !topRecommendedIds.has(selectedPosko.id)
   );
 
+  useEffect(() => {
+    if (isOverride && permintaanId !== null) {
+      const prefill = buildAutoPrefillAlasan(permintaanId);
+      setAlasanOverride((current) => {
+        const isAutoText =
+          autoPrefillRef.current !== null && current === autoPrefillRef.current;
+        if (current.trim() === '' || isAutoText) {
+          autoPrefillRef.current = prefill;
+          return prefill;
+        }
+        return current;
+      });
+      return;
+    }
+    setAlasanOverride((current) => {
+      const isAutoText =
+        autoPrefillRef.current !== null && current === autoPrefillRef.current;
+      if (isAutoText) {
+        autoPrefillRef.current = null;
+        return '';
+      }
+      if (current.trim() === '') {
+        autoPrefillRef.current = null;
+      }
+      return current;
+    });
+  }, [isOverride, permintaanId]);
+
   const linkedPermintaan = useMemo(() => {
     if (permintaanId === null) return null;
     return (
@@ -320,17 +361,41 @@ export function CreatePengirimanScreen() {
     [poskoList, topRecommendedIds]
   );
 
-  const relawanOptions = useMemo<SelectOption[]>(
-    () =>
-      relawanList.map((relawan) => ({
+  const relawanOptions = useMemo<SelectOption[]>(() => {
+    const activeCountByRelawan = new Map<number, number>();
+    for (const pengiriman of pengirimanList) {
+      if (pengiriman.status !== 'dalam_perjalanan') continue;
+      activeCountByRelawan.set(
+        pengiriman.relawan_id,
+        (activeCountByRelawan.get(pengiriman.relawan_id) ?? 0) + 1
+      );
+    }
+    const sortedRelawan = [...relawanList].sort((a, b) => {
+      const countA = activeCountByRelawan.get(a.id) ?? 0;
+      const countB = activeCountByRelawan.get(b.id) ?? 0;
+      if (countA !== countB) return countA - countB;
+      const nameCompare = a.nama.localeCompare(b.nama, 'id');
+      if (nameCompare !== 0) return nameCompare;
+      return a.id - b.id;
+    });
+    return sortedRelawan.map((relawan) => {
+      const activeCount = activeCountByRelawan.get(relawan.id) ?? 0;
+      const statusLabel =
+        activeCount === 0
+          ? 'Siap ditugaskan'
+          : `Sedang antar ${activeCount} pengiriman`;
+      const contactLabel = relawan.no_hp
+        ? `No. HP: ${relawan.no_hp}`
+        : relawan.email;
+      return {
         value: relawan.id,
         label: relawan.nama,
-        description: relawan.no_hp
-          ? `No. HP: ${relawan.no_hp}`
-          : relawan.email,
-      })),
-    [relawanList]
-  );
+        description: contactLabel
+          ? `${statusLabel} · ${contactLabel}`
+          : statusLabel,
+      };
+    });
+  }, [relawanList, pengirimanList]);
 
   const permintaanOptions = useMemo<SelectOption[]>(() => {
     const linkedOptions: SelectOption[] = poskoPermintaan.map((item) => {
@@ -397,6 +462,7 @@ export function CreatePengirimanScreen() {
     setPoskoId(nextId);
     setPermintaanId(null);
     setItems([createDraftItem()]);
+    autoPrefillRef.current = null;
     setAlasanOverride('');
     setOverrideError(null);
     if (formError) setFormError(null);
@@ -483,7 +549,7 @@ export function CreatePengirimanScreen() {
     const trimmedOverride = alasanOverride.trim();
     if (isOverride && !trimmedOverride) {
       const message =
-        'Alasan override wajib diisi jika memilih posko di luar rekomendasi teratas.';
+        'Alasan memilih posko ini wajib diisi jika memilih posko di luar rekomendasi teratas.';
       setOverrideError(message);
       setFormError(message);
       return;
@@ -575,6 +641,7 @@ export function CreatePengirimanScreen() {
       setPoskoId(null);
       setRelawanId(null);
       setPermintaanId(null);
+      autoPrefillRef.current = null;
       setAlasanOverride('');
       setOverrideError(null);
       setItems([createDraftItem()]);
@@ -686,19 +753,48 @@ export function CreatePengirimanScreen() {
                           color={Colors.onWarningContainer}
                         />
                         <Text style={styles.overrideTitle}>
-                          Di Luar Rekomendasi Teratas
+                          Catatan Penyesuaian Prioritas
                         </Text>
                       </View>
                       <Text style={styles.overrideHint}>
-                        Rekomendasi teratas DSS saat ini adalah{' '}
-                        {topPosko.nama_posko} (Skor{' '}
-                        {formatScore(topPosko.skor_prioritas)} · {topUrgency.label}
-                        ). Isi alasan override untuk pengiriman ke posko ini.
+                        Posko {topPosko.nama_posko} saat ini memiliki skor
+                        prioritas lebih tinggi (Skor{' '}
+                        {formatScore(topPosko.skor_prioritas)} ·{' '}
+                        {topUrgency.label}). Sertakan alasan singkat mengapa
+                        pengiriman ini didahulukan ke posko terpilih.
                       </Text>
+                      <View style={styles.presetList}>
+                        {QUICK_REASON_PRESETS.map((preset) => (
+                          <Pressable
+                            key={preset}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Pilih alasan: ${preset}`}
+                            disabled={saving}
+                            onPress={() => {
+                              autoPrefillRef.current = null;
+                              setAlasanOverride(preset);
+                              if (overrideError) setOverrideError(null);
+                              if (formError) setFormError(null);
+                            }}
+                            style={({ pressed }) => [
+                              styles.presetChip,
+                              pressed && styles.pressed,
+                              saving && styles.disabled,
+                            ]}>
+                            <Text style={styles.presetChipText}>{preset}</Text>
+                          </Pressable>
+                        ))}
+                      </View>
                       <FormInput
-                        label="Alasan Override"
+                        label="Alasan Memilih Posko Ini"
                         value={alasanOverride}
                         onChangeText={(value) => {
+                          if (
+                            autoPrefillRef.current !== null &&
+                            value !== autoPrefillRef.current
+                          ) {
+                            autoPrefillRef.current = null;
+                          }
                           setAlasanOverride(value);
                           if (overrideError) setOverrideError(null);
                           if (formError) setFormError(null);
@@ -1017,6 +1113,27 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
     color: Colors.onWarningContainer,
+  },
+  presetList: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.sm,
+  },
+  presetChip: {
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    backgroundColor: Colors.surface,
+  },
+  presetChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.primary,
   },
   sectionHeader: {
     marginTop: Spacing.sm,

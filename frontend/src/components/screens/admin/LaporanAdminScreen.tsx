@@ -672,13 +672,14 @@ export function LaporanAdminScreen() {
                 <Text style={styles.navTitle}>Evaluasi DSS</Text>
                 {evaluasi && evaluasi.total_keputusan > 0 ? (
                   <Badge
-                    label={`${Math.round(evaluasi.persentase_diikuti)}% Diikuti`}
+                    label={`${Math.round(evaluasi.persentase_diikuti)}% Sesuai Prioritas`}
                     tone="primary"
                   />
                 ) : null}
               </View>
               <Text style={styles.navSubtitle}>
-                Perbandingan saran prioritas SAW yang diikuti vs override admin.
+                Perbandingan saran prioritas SAW yang sesuai prioritas vs
+                dialihkan admin.
               </Text>
             </View>
             <Ionicons name="chevron-forward" size={20} color={Colors.outline} />

@@ -342,12 +342,12 @@ export function DetailPengirimanScreen() {
               <View style={styles.overrideCard}>
                 <Text style={styles.overrideLabel}>
                   {activePengiriman.is_override
-                    ? 'Pengiriman di Luar Rekomendasi DSS'
-                    : 'Catatan Alasan Override'}
+                    ? 'Penyesuaian Prioritas Pengiriman'
+                    : 'Alasan Pengalihan Prioritas'}
                 </Text>
                 <Text style={styles.overrideText}>
                   {activePengiriman.alasan_override ||
-                    'Tidak ada alasan override yang dicatat.'}
+                    'Tidak ada alasan pengalihan prioritas yang dicatat.'}
                 </Text>
               </View>
             ) : null}

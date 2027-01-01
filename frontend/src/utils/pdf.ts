@@ -439,7 +439,7 @@ export function buildSuratJalanHtml(
       ? `<div><strong>Catatan Selisih:</strong> ${escapeHtml(pengiriman.catatan_selisih)}</div>`
       : '',
     pengiriman.is_override
-      ? `<div><strong>Override DSS:</strong> ${escapeHtml(pengiriman.alasan_override || 'Pengiriman di luar rekomendasi teratas.')}</div>`
+      ? `<div><strong>Penyesuaian Prioritas Pengiriman:</strong> ${escapeHtml(pengiriman.alasan_override || 'Pengiriman dialihkan dari rekomendasi teratas.')}</div>`
       : '',
   ]
     .filter(Boolean)
@@ -688,11 +688,11 @@ export function buildLaporanDistribusiHtml(params: LaporanPdfParams): string {
           </div>
           <div class="kpi-cell">
             <div class="kpi-val" style="color: #16A34A;">${escapeHtml(Math.round(evaluasi.persentase_diikuti))}%</div>
-            <div class="kpi-lbl">Diikuti (${escapeHtml(evaluasi.jumlah_diikuti)})</div>
+            <div class="kpi-lbl">Sesuai Prioritas (${escapeHtml(evaluasi.jumlah_diikuti)})</div>
           </div>
           <div class="kpi-cell">
             <div class="kpi-val" style="color: #D97706;">${escapeHtml(Math.round(evaluasi.persentase_override))}%</div>
-            <div class="kpi-lbl">Override (${escapeHtml(evaluasi.jumlah_override)})</div>
+            <div class="kpi-lbl">Dialihkan Admin (${escapeHtml(evaluasi.jumlah_override)})</div>
           </div>
         </div>
       </div>`

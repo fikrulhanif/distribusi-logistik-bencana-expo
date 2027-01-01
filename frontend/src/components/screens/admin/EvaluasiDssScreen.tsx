@@ -174,8 +174,8 @@ export function EvaluasiDssScreen() {
         <View style={styles.titleBlock}>
           <Text style={styles.title}>Evaluasi DSS</Text>
           <Text style={styles.subtitle}>
-            Statistik kepatuhan rekomendasi prioritas SAW dibandingkan override
-            manual admin.
+            Statistik kepatuhan rekomendasi prioritas SAW dibandingkan
+            penyesuaian prioritas oleh admin.
           </Text>
         </View>
 
@@ -230,7 +230,7 @@ export function EvaluasiDssScreen() {
                           { backgroundColor: Colors.statusAman },
                         ]}
                       />
-                      <Text style={styles.legendTitle}>Diikuti</Text>
+                      <Text style={styles.legendTitle}>Sesuai Prioritas</Text>
                     </View>
                     <Text style={styles.legendMetric}>
                       {data.jumlah_diikuti} ({Math.round(data.persentase_diikuti)}%)
@@ -245,7 +245,7 @@ export function EvaluasiDssScreen() {
                           { backgroundColor: Colors.statusSiaga },
                         ]}
                       />
-                      <Text style={styles.legendTitle}>Override</Text>
+                      <Text style={styles.legendTitle}>Dialihkan Admin</Text>
                     </View>
                     <Text style={styles.legendMetric}>
                       {data.jumlah_override} (
@@ -264,14 +264,14 @@ export function EvaluasiDssScreen() {
                     <View style={styles.poskoTop}>
                       <Text style={styles.poskoName}>{posko.nama_posko}</Text>
                       <Badge
-                        label={`${Math.round(posko.persentase_override)}% Override`}
+                        label={`${Math.round(posko.persentase_override)}% Dialihkan Admin`}
                         tone={posko.jumlah_override > 0 ? 'warning' : 'success'}
                       />
                     </View>
                     <Text style={styles.poskoMeta}>
                       Total {posko.total_keputusan} keputusan ·{' '}
-                      {posko.jumlah_diikuti} diikuti · {posko.jumlah_override}{' '}
-                      override
+                      {posko.jumlah_diikuti} sesuai prioritas ·{' '}
+                      {posko.jumlah_override} dialihkan admin
                     </Text>
                   </View>
                 ))}
@@ -290,7 +290,9 @@ export function EvaluasiDssScreen() {
                       <Text style={styles.logPosko}>{log.nama_posko}</Text>
                     </View>
                     <Badge
-                      label={log.is_override ? 'Override' : 'Diikuti'}
+                      label={
+                        log.is_override ? 'Dialihkan Admin' : 'Sesuai Prioritas'
+                      }
                       tone={log.is_override ? 'warning' : 'success'}
                     />
                   </View>
@@ -310,7 +312,7 @@ export function EvaluasiDssScreen() {
 
                   {log.is_override && log.alasan_override ? (
                     <Text style={styles.overrideNote}>
-                      Alasan override: {log.alasan_override}
+                      Alasan pengalihan prioritas: {log.alasan_override}
                     </Text>
                   ) : null}
 
