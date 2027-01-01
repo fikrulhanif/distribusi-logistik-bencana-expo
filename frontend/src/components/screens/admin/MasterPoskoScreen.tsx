@@ -1,14 +1,14 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { Alert, StyleSheet, Text, View } from 'react-native';
-import MapView, { Marker, type MapPressEvent } from 'react-native-maps';
+import { Alert, StyleSheet, View } from 'react-native';
 
 import { api } from '@/api/client';
 import { getApiErrorMessage } from '@/api/errors';
 import { Badge, type BadgeTone } from '@/components/ui/Badge';
 import { FormInput } from '@/components/ui/FormInput';
 import { FormModal } from '@/components/ui/FormModal';
-import { Colors, Radius, Spacing } from '@/constants/theme';
+import { LocationPickerField } from '@/components/ui/LocationPickerField';
+import { Spacing } from '@/constants/theme';
 import type { Posko } from '@/types/admin';
 import {
   formatQuantity,
@@ -30,13 +30,6 @@ const STATUS_FILTERS = [
   { label: 'Aktif', value: 'active' },
   { label: 'Nonaktif', value: 'inactive' },
 ];
-
-const PADANG_REGION = {
-  latitude: -0.9471,
-  longitude: 100.4172,
-  latitudeDelta: 0.08,
-  longitudeDelta: 0.08,
-};
 
 const URGENCY_META: Record<string, { label: string; tone: BadgeTone }> = {
   sangat_mendesak: { label: 'Sangat Mendesak', tone: 'danger' },
@@ -67,7 +60,6 @@ export function MasterPoskoScreen() {
   const [lng, setLng] = useState('');
   const [kapasitas, setKapasitas] = useState('');
   const [jmlPengungsi, setJmlPengungsi] = useState('0');
-  const [mapRegion, setMapRegion] = useState(PADANG_REGION);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -103,22 +95,6 @@ export function MasterPoskoScreen() {
     });
   }, [items, search, statusFilter]);
 
-  const markerCoordinate = useMemo(() => {
-    const parsedLat = parseDecimalInput(lat, 7);
-    const parsedLng = parseDecimalInput(lng, 7);
-    if (
-      parsedLat.value === null ||
-      parsedLng.value === null ||
-      parsedLat.value < -90 ||
-      parsedLat.value > 90 ||
-      parsedLng.value < -180 ||
-      parsedLng.value > 180
-    ) {
-      return null;
-    }
-    return { latitude: parsedLat.value, longitude: parsedLng.value };
-  }, [lat, lng]);
-
   const openCreate = () => {
     setEditing(null);
     setNamaPosko('');
@@ -127,7 +103,6 @@ export function MasterPoskoScreen() {
     setLng('');
     setKapasitas('');
     setJmlPengungsi('0');
-    setMapRegion(PADANG_REGION);
     setFormError(null);
     setModalVisible(true);
   };
@@ -140,21 +115,18 @@ export function MasterPoskoScreen() {
     setLng(item.lng.toFixed(7));
     setKapasitas(String(item.kapasitas_jiwa));
     setJmlPengungsi(String(item.jml_pengungsi));
-    setMapRegion({
-      latitude: item.lat,
-      longitude: item.lng,
-      latitudeDelta: 0.03,
-      longitudeDelta: 0.03,
-    });
     setFormError(null);
     setModalVisible(true);
   };
 
-  const handleMapPress = (event: MapPressEvent) => {
-    const coordinate = event.nativeEvent.coordinate;
-    setLat(coordinate.latitude.toFixed(7));
-    setLng(coordinate.longitude.toFixed(7));
+  const handleCoordsChange = (nextLat: string, nextLng: string) => {
+    setLat(nextLat);
+    setLng(nextLng);
     if (formError) setFormError(null);
+  };
+
+  const handleSuggestAddress = (address: string) => {
+    setAlamat((prev) => (prev.trim() ? prev : address));
   };
 
   const handleSave = async () => {
@@ -342,44 +314,13 @@ export function MasterPoskoScreen() {
           editable={!saving}
         />
 
-        <View style={styles.mapSection}>
-          <Text style={styles.mapLabel}>Titik Koordinat Peta</Text>
-          <Text style={styles.mapHelper}>
-            Geser dan cubit peta untuk menemukan lokasi, lalu ketuk untuk memilih titik
-            koordinat posko atau isi manual di bawah.
-          </Text>
-          <View style={styles.mapFrame}>
-            <MapView
-              key={editing ? `posko-${editing.id}` : 'posko-baru'}
-              style={styles.map}
-              initialRegion={mapRegion}
-              onPress={handleMapPress}
-              pitchEnabled={false}
-              rotateEnabled={false}
-              toolbarEnabled={false}>
-              {markerCoordinate ? (
-                <Marker coordinate={markerCoordinate} pinColor={Colors.primary} />
-              ) : null}
-            </MapView>
-          </View>
-        </View>
+        <LocationPickerField
+          lat={lat}
+          lng={lng}
+          onChangeCoords={handleCoordsChange}
+          onSuggestAddress={handleSuggestAddress}
+        />
 
-        <FormInput
-          label="Latitude"
-          value={lat}
-          onChangeText={setLat}
-          placeholder="Contoh: -0.9471234"
-          keyboardType="numbers-and-punctuation"
-          editable={!saving}
-        />
-        <FormInput
-          label="Longitude"
-          value={lng}
-          onChangeText={setLng}
-          placeholder="Contoh: 100.4171234"
-          keyboardType="numbers-and-punctuation"
-          editable={!saving}
-        />
         <FormInput
           label="Kapasitas Jiwa"
           value={kapasitas}
@@ -407,30 +348,5 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     justifyContent: 'flex-end',
     gap: Spacing.xs,
-  },
-  mapSection: {
-    gap: Spacing.xs,
-  },
-  mapLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: Colors.text,
-  },
-  mapHelper: {
-    fontSize: 12,
-    lineHeight: 16,
-    color: Colors.textSecondary,
-  },
-  mapFrame: {
-    height: 190,
-    marginTop: Spacing.xs,
-    borderRadius: Radius.lg,
-    borderWidth: 1,
-    borderColor: Colors.outlineVariant,
-    overflow: 'hidden',
-    backgroundColor: Colors.surfaceContainer,
-  },
-  map: {
-    flex: 1,
   },
 });
