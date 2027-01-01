@@ -118,11 +118,35 @@ export function DetailPermintaanPoskoScreen() {
                 return (
                   <View
                     key={item.id}
-                    style={[styles.itemRow, !isLast && styles.rowDivider]}>
+                    style={[styles.itemBlock, !isLast && styles.rowDivider]}>
                     <Text style={styles.itemName}>{item.nama_barang}</Text>
-                    <Text style={styles.itemQty}>
-                      {formatQuantity(item.qty_minta)} {item.satuan_dasar}
-                    </Text>
+                    <View style={styles.progressGrid}>
+                      <View style={styles.progressCell}>
+                        <Text style={styles.progressLabel}>Diminta</Text>
+                        <Text style={styles.progressValue}>
+                          {formatQuantity(item.qty_minta)} {item.satuan_dasar}
+                        </Text>
+                      </View>
+                      <View style={styles.progressCell}>
+                        <Text style={styles.progressLabel}>Dalam Perjalanan</Text>
+                        <Text style={styles.progressValue}>
+                          {formatQuantity(item.qty_dalam_perjalanan)}{' '}
+                          {item.satuan_dasar}
+                        </Text>
+                      </View>
+                      <View style={styles.progressCell}>
+                        <Text style={styles.progressLabel}>Diterima</Text>
+                        <Text style={styles.progressValue}>
+                          {formatQuantity(item.qty_diterima)} {item.satuan_dasar}
+                        </Text>
+                      </View>
+                      <View style={styles.progressCell}>
+                        <Text style={styles.progressLabel}>Sisa</Text>
+                        <Text style={styles.progressValue}>
+                          {formatQuantity(item.qty_sisa)} {item.satuan_dasar}
+                        </Text>
+                      </View>
+                    </View>
                   </View>
                 );
               })}
@@ -254,26 +278,38 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
     fontVariant: ['tabular-nums'],
   },
-  itemRow: {
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.md,
-    paddingVertical: Spacing.sm,
+  itemBlock: {
+    gap: Spacing.sm,
+    paddingVertical: Spacing.md,
   },
   rowDivider: {
     borderBottomWidth: 1,
     borderBottomColor: Colors.outlineVariant,
   },
   itemName: {
-    flex: 1,
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: '700',
     color: Colors.text,
   },
-  itemQty: {
-    fontSize: 14,
+  progressGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.sm,
+  },
+  progressCell: {
+    width: '47%',
+    gap: 2,
+    padding: Spacing.sm,
+    borderRadius: Radius.md,
+    backgroundColor: Colors.surfaceLow,
+  },
+  progressLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.outline,
+  },
+  progressValue: {
+    fontSize: 13,
     fontWeight: '700',
     color: Colors.text,
     fontVariant: ['tabular-nums'],

@@ -351,7 +351,13 @@ export function DetailPermintaanScreen() {
                             size={18}
                             color={Colors.primary}
                           />
-                          <Text style={styles.shipmentCode}>{kodeLabel}</Text>
+                          <Text
+                            style={styles.shipmentCode}
+                            numberOfLines={1}
+                            adjustsFontSizeToFit
+                            minimumFontScale={0.85}>
+                            {kodeLabel}
+                          </Text>
                         </View>
                         <View style={styles.shipmentRowMeta}>
                           <Badge label={meta.label} tone={meta.tone} />
