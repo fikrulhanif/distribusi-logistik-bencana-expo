@@ -434,6 +434,7 @@ def create_public_laporan_bencana(
             laporan.id, laporan.created_at
         )
         db.commit()
+        saved_filename = None
         db.refresh(laporan)
     except IntegrityError:
         db.rollback()
@@ -626,6 +627,7 @@ def list_laporan_bencana_admin(
                 LaporanBencana.kode_laporan.ilike(pattern, escape="\\"),
                 LaporanBencana.alamat.ilike(pattern, escape="\\"),
                 LaporanBencana.nama_pelapor.ilike(pattern, escape="\\"),
+                LaporanBencana.deskripsi.ilike(pattern, escape="\\"),
             )
         )
 

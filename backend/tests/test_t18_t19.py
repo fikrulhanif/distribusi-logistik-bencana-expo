@@ -227,9 +227,9 @@ def test_submit_public_report_idempotency_and_orphan_cleanup(
 
     # Simulate IntegrityError on flush/commit -> orphan photo must be deleted.
     race_req_id = f"race-{uuid.uuid4().hex[:12]}"
-    original_flush = db.flush
-
     from sqlalchemy.orm import Session
+
+    original_flush = Session.flush
 
     def failing_flush(self, objects=None):
         raise IntegrityError("INSERT", {}, Exception("Duplicate entry"))
@@ -245,6 +245,32 @@ def test_submit_public_report_idempotency_and_orphan_cleanup(
         monkeypatch.setattr(Session, "flush", original_flush)
     assert race_res.status_code == 409
     assert len(list(test_upload_dir.iterdir())) == 1
+
+    # Post-commit refresh failure must NOT delete committed photo file.
+    post_commit_req_id = f"post-{uuid.uuid4().hex[:12]}"
+    original_refresh = Session.refresh
+
+    def failing_refresh(self, instance, *args, **kwargs):
+        raise RuntimeError("Simulated connection drop after commit")
+
+    monkeypatch.setattr(Session, "refresh", failing_refresh)
+    try:
+        with pytest.raises(RuntimeError, match="Simulated connection drop"):
+            _submit_report(
+                client,
+                _form_data(client_request_id=post_commit_req_id),
+                foto=("committed.jpg", VALID_JPEG, "image/jpeg"),
+            )
+    finally:
+        monkeypatch.setattr(Session, "refresh", original_refresh)
+
+    committed_row = db.scalar(
+        select(LaporanBencana).where(
+            LaporanBencana.client_request_id == post_commit_req_id
+        )
+    )
+    assert committed_row is not None and committed_row.foto_kejadian is not None
+    assert (test_upload_dir / committed_row.foto_kejadian).is_file()
 
 
 def test_public_tracking_privacy_timeline_and_file_isolation(
@@ -512,6 +538,12 @@ def test_admin_rbac_list_filter_and_nearest_posko(client, db, base_data):
             f"{API}/laporan-bencana?search=100%25", headers=_auth_headers(admin)
         ).json()["total"]
         == 1
+    )
+    assert (
+        client.get(
+            f"{API}/laporan-bencana?search=80%20cm", headers=_auth_headers(admin)
+        ).json()["total"]
+        == 2
     )
 
     # Admin detail shows raw phone, tokenized internal file URL, and max 3 nearest active poskos.
