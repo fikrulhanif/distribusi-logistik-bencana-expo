@@ -16,6 +16,8 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 ACCESS_TOKEN_TYPE = "access"
 FILE_TOKEN_TYPE = "file_access"
+PUBLIC_FILE_SUBJECT = "public"
+PUBLIC_FILE_TOKEN_EXPIRE_SECONDS = 900  # 15 menit
 
 def credentials_exception() -> HTTPException:
     return HTTPException(
@@ -80,15 +82,35 @@ def create_access_token(user: User) -> str:
     return _encode_token(payload)
 
 
-def create_file_access_token(filename: str, user_id: int | None = None) -> str:
+def create_file_access_token(
+    filename: str,
+    user_id: int | None = None,
+    *,
+    subject: str | None = None,
+    expires_seconds: int | None = None,
+) -> str:
     """Create a short-lived JWT bound to a single filename."""
     now = datetime.now(timezone.utc)
+    if subject is not None:
+        token_sub = subject.strip() or "file"
+    elif user_id is not None:
+        token_sub = str(user_id)
+    else:
+        token_sub = "file"
+
+    if expires_seconds is not None:
+        ttl = expires_seconds
+    elif token_sub == PUBLIC_FILE_SUBJECT:
+        ttl = PUBLIC_FILE_TOKEN_EXPIRE_SECONDS
+    else:
+        ttl = settings.FILE_TOKEN_EXPIRE_SECONDS
+
     payload = {
-        "sub": str(user_id) if user_id is not None else "file",
+        "sub": token_sub,
         "typ": FILE_TOKEN_TYPE,
         "filename": filename,
         "iat": now,
-        "exp": now + timedelta(seconds=settings.FILE_TOKEN_EXPIRE_SECONDS),
+        "exp": now + timedelta(seconds=ttl),
     }
     return _encode_token(payload)
 
@@ -100,12 +122,32 @@ def decode_file_access_token(token: str, expected_filename: str) -> dict:
         raise file_token_exception()
     if payload.get("filename") != expected_filename:
         raise file_token_exception()
+    sub = payload.get("sub")
+    if not isinstance(sub, str):
+        raise file_token_exception()
+    is_valid_sub = (
+        sub in (PUBLIC_FILE_SUBJECT, "file")
+        or (sub.isdigit() and int(sub) > 0)
+    )
+    if not is_valid_sub:
+        raise file_token_exception()
     return payload
 
 
-def build_file_url(filename: str, user_id: int | None = None) -> str:
+def build_file_url(
+    filename: str,
+    user_id: int | None = None,
+    *,
+    subject: str | None = None,
+    expires_seconds: int | None = None,
+) -> str:
     """Build a tokenized URL served by GET /api/v1/files/{filename}?token=..."""
-    token = create_file_access_token(filename, user_id=user_id)
+    token = create_file_access_token(
+        filename,
+        user_id=user_id,
+        subject=subject,
+        expires_seconds=expires_seconds,
+    )
     return f"{settings.API_V1_PREFIX}/files/{quote(filename, safe='')}?token={token}"
 
 

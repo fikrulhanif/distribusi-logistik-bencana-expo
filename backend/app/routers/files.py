@@ -1,11 +1,15 @@
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.security import decode_file_access_token
+from app.core.database import get_db
+from app.core.security import PUBLIC_FILE_SUBJECT, decode_file_access_token
+from app.models.laporan_bencana import LaporanBencana
 
 router = APIRouter(prefix="/files", tags=["Files"])
 
@@ -30,6 +34,7 @@ def _detect_media_type(path: Path) -> str:
 def get_file(
     filename: str,
     token: Annotated[str | None, Query()] = None,
+    db: Session = Depends(get_db),
 ) -> FileResponse:
     if not token:
         raise HTTPException(
@@ -51,7 +56,19 @@ def get_file(
             detail="Nama file tidak valid",
         )
 
-    decode_file_access_token(token, filename)
+    payload = decode_file_access_token(token, filename)
+
+    if payload.get("sub") == PUBLIC_FILE_SUBJECT:
+        public_report_id = db.execute(
+            select(LaporanBencana.id).where(
+                LaporanBencana.foto_kejadian == filename
+            )
+        ).scalar_one_or_none()
+        if public_report_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Token publik tidak valid untuk file ini",
+            )
 
     upload_dir = Path(settings.UPLOAD_DIR).resolve()
     file_path = (upload_dir / filename).resolve()

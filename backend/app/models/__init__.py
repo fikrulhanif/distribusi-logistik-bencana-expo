@@ -5,6 +5,7 @@ from app.models.audit import (
     LogMutasiStok,
 )
 from app.models.base import Base
+from app.models.laporan_bencana import LaporanBencana
 from app.models.master import (
     BarangLogistik,
     Donatur,
@@ -44,4 +45,5 @@ __all__ = [
     "AiAllocationLog",
     "AiOcrResult",
     "AiPhotoCheck",
+    "LaporanBencana",
 ]
