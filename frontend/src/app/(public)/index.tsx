@@ -271,7 +271,7 @@ const styles = StyleSheet.create({
     borderBottomColor: Colors.outlineVariant,
   },
   headerBack: {
-    minHeight: 40,
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,

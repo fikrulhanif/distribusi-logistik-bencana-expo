@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { isAxiosError } from 'axios';
 import * as Crypto from 'expo-crypto';
 import { Image } from 'expo-image';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
@@ -202,6 +203,8 @@ export default function LaporBencanaScreen() {
   const router = useRouter();
   const clientRequestIdRef = useRef<string>(Crypto.randomUUID());
   const mountedRef = useRef(true);
+  const userEditedCoordsRef = useRef(false);
+  const gpsRequestSeqRef = useRef(0);
 
   const [jenisBencana, setJenisBencana] = useState<JenisBencana>('banjir');
   const [tingkatUrgensi, setTingkatUrgensi] = useState<TingkatUrgensi>('sedang');
@@ -226,6 +229,7 @@ export default function LaporBencanaScreen() {
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [idConflict, setIdConflict] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -269,18 +273,29 @@ export default function LaporBencanaScreen() {
     options: { showAlertOnFailure?: boolean; fillAddressIfEmpty?: boolean } = {}
   ) => {
     const { showAlertOnFailure = false, fillAddressIfEmpty = true } = options;
+    const reqSeq = ++gpsRequestSeqRef.current;
+    userEditedCoordsRef.current = false;
     setGpsStatus('loading');
     setGpsMessage('Mencari koordinat GPS perangkat...');
     const result = await lookupCurrentGps(fillAddressIfEmpty);
-    if (!mountedRef.current) return;
+    if (!mountedRef.current || gpsRequestSeqRef.current !== reqSeq) return;
+    if (userEditedCoordsRef.current) return;
     applyGpsResult(result, showAlertOnFailure);
   };
 
   useEffect(() => {
     let cancelled = false;
+    const reqSeq = ++gpsRequestSeqRef.current;
     const initGps = async () => {
       const result = await lookupCurrentGps(true);
-      if (cancelled || !mountedRef.current) return;
+      if (
+        cancelled ||
+        !mountedRef.current ||
+        gpsRequestSeqRef.current !== reqSeq ||
+        userEditedCoordsRef.current
+      ) {
+        return;
+      }
       if (result.status === 'acquired') {
         setLat(result.coords.latitude.toFixed(7));
         setLng(result.coords.longitude.toFixed(7));
@@ -411,9 +426,16 @@ export default function LaporBencanaScreen() {
     return { valid: Object.keys(errors).length === 0, estimasi };
   };
 
+  const handleResetRequestId = () => {
+    clientRequestIdRef.current = Crypto.randomUUID();
+    setIdConflict(false);
+    setSubmitError(null);
+  };
+
   const handleSubmit = async () => {
     if (submitting) return;
     setSubmitError(null);
+    setIdConflict(false);
 
     const { valid, estimasi } = validateForm();
     if (!valid || parsedLat.value === null || parsedLng.value === null) {
@@ -449,11 +471,14 @@ export default function LaporBencanaScreen() {
 
       // Reset UUID idempotensi secara eksplisit setelah submit sukses.
       clientRequestIdRef.current = Crypto.randomUUID();
+      setIdConflict(false);
 
       router.replace(
         `/(public)/lacak?kode=${encodeURIComponent(data.kode_laporan)}&baru=1` as Href
       );
     } catch (error) {
+      const isConflict = isAxiosError(error) && error.response?.status === 409;
+      setIdConflict(isConflict);
       setSubmitError(
         getApiErrorMessage(
           error,
@@ -678,6 +703,8 @@ export default function LaporBencanaScreen() {
               lat={lat}
               lng={lng}
               onChangeCoords={(nextLat, nextLng) => {
+                userEditedCoordsRef.current = true;
+                gpsRequestSeqRef.current += 1;
                 setLat(nextLat);
                 setLng(nextLng);
                 clearFieldError('coords');
@@ -843,6 +870,28 @@ export default function LaporBencanaScreen() {
             </View>
           ) : null}
 
+          {idConflict ? (
+            <View style={styles.conflictCard}>
+              <Text style={styles.conflictText}>
+                ID laporan ini sudah tercatat di server dengan isi yang berbeda. Buat ID
+                laporan baru untuk mengirim ulang data form saat ini.
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Buat ID Laporan Baru"
+                disabled={submitting}
+                onPress={handleResetRequestId}
+                style={({ pressed }) => [
+                  styles.resetIdButton,
+                  pressed && styles.pressed,
+                  submitting && styles.disabled,
+                ]}>
+                <Ionicons name="refresh-outline" size={18} color={Colors.primary} />
+                <Text style={styles.resetIdButtonText}>Buat ID Laporan Baru</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Kirim Laporan Bencana"
@@ -964,7 +1013,7 @@ const styles = StyleSheet.create({
     gap: Spacing.sm,
   },
   chip: {
-    minHeight: 42,
+    minHeight: 48,
     paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.sm,
     borderRadius: Radius.full,
@@ -1106,8 +1155,8 @@ const styles = StyleSheet.create({
     color: Colors.text,
   },
   removePhotoButton: {
-    minWidth: 40,
-    minHeight: 40,
+    minWidth: 48,
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: Radius.md,
@@ -1173,6 +1222,36 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 18,
     color: Colors.onDangerContainer,
+  },
+  conflictCard: {
+    gap: Spacing.sm,
+    padding: Spacing.md,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.outlineVariant,
+    backgroundColor: Colors.surfaceLow,
+  },
+  conflictText: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: Colors.textSecondary,
+  },
+  resetIdButton: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.xs,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    backgroundColor: Colors.surface,
+    paddingHorizontal: Spacing.md,
+  },
+  resetIdButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.primary,
   },
   submitButton: {
     minHeight: 52,

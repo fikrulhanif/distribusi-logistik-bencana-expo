@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, type Href } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -158,6 +158,17 @@ export default function LacakLaporanScreen() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [imageError, setImageError] = useState(false);
   const [copiedKode, setCopiedKode] = useState(false);
+  const requestSeqRef = useRef(0);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const searchLaporan = useCallback(async (kodeRaw: string, isRefresh = false) => {
     const normalized = kodeRaw.trim().toUpperCase();
@@ -166,6 +177,7 @@ export default function LacakLaporanScreen() {
       return;
     }
 
+    const reqId = ++requestSeqRef.current;
     if (isRefresh) {
       setRefreshing(true);
     } else {
@@ -176,6 +188,7 @@ export default function LacakLaporanScreen() {
 
     try {
       const data = await fetchPublicLaporanBencana(normalized);
+      if (requestSeqRef.current !== reqId) return;
       setReport(data);
       setActiveKode(data.kode_laporan);
       setKodeInput(data.kode_laporan);
@@ -190,6 +203,7 @@ export default function LacakLaporanScreen() {
         nama_posko: data.penanganan?.nama_posko ?? null,
       });
     } catch (error) {
+      if (requestSeqRef.current !== reqId) return;
       setReport(null);
       setActiveKode(normalized);
       setErrorMessage(
@@ -199,19 +213,22 @@ export default function LacakLaporanScreen() {
         )
       );
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (requestSeqRef.current === reqId) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     if (!initialKode) return;
     let cancelled = false;
+    const reqId = ++requestSeqRef.current;
 
     const loadInitial = async () => {
       try {
         const data = await fetchPublicLaporanBencana(initialKode);
-        if (cancelled) return;
+        if (cancelled || requestSeqRef.current !== reqId) return;
         setReport(data);
         setActiveKode(data.kode_laporan);
         setKodeInput(data.kode_laporan);
@@ -228,7 +245,7 @@ export default function LacakLaporanScreen() {
           nama_posko: data.penanganan?.nama_posko ?? null,
         });
       } catch (error) {
-        if (cancelled) return;
+        if (cancelled || requestSeqRef.current !== reqId) return;
         setReport(null);
         setActiveKode(initialKode);
         setKodeInput(initialKode);
@@ -239,7 +256,7 @@ export default function LacakLaporanScreen() {
           )
         );
       } finally {
-        if (!cancelled) {
+        if (!cancelled && requestSeqRef.current === reqId) {
           setLoading(false);
           setRefreshing(false);
         }
@@ -261,7 +278,13 @@ export default function LacakLaporanScreen() {
     try {
       await Clipboard.setStringAsync(kode);
       setCopiedKode(true);
-      setTimeout(() => setCopiedKode(false), 2000);
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedKode(false);
+        copyTimerRef.current = null;
+      }, 2000);
     } catch {
       Alert.alert('Gagal Menyalin', 'Kode laporan tidak dapat disalin ke clipboard.');
     }
@@ -663,7 +686,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.xs,
-    minHeight: 36,
+    minHeight: 48,
   },
   kodeText: {
     fontSize: 14,
