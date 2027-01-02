@@ -56,6 +56,7 @@ function RootNavigator() {
           contentStyle: { backgroundColor: Colors.background },
         }}>
         <Stack.Screen name="index" />
+        <Stack.Screen name="(public)" />
         <Stack.Protected guard={!user}>
           <Stack.Screen name="(auth)" />
         </Stack.Protected>

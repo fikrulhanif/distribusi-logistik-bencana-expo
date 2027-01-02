@@ -48,6 +48,12 @@
         {
           "locationWhenInUsePermission": "LogiSiaga memerlukan lokasi Anda saat mengirim koordinat serah-terima pengiriman."
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "LogiSiaga memerlukan akses galeri untuk melampirkan foto kejadian pada laporan bencana publik."
+        }
       ]
     ],
     "experiments": {

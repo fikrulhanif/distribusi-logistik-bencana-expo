@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import { useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -189,6 +189,20 @@ export default function LoginScreen() {
               )}
             </Pressable>
           </View>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Laporkan Bencana atau Lacak Status (Tamu)"
+            onPress={() => router.push('/(public)' as Href)}
+            style={({ pressed }) => [
+              styles.guestButton,
+              pressed && styles.submitButtonPressed,
+            ]}>
+            <Ionicons name="megaphone-outline" size={20} color={Colors.primary} />
+            <Text style={styles.guestButtonText}>
+              Laporkan Bencana / Lacak Status (Tamu)
+            </Text>
+          </Pressable>
         </View>
 
         <View style={styles.footer}>
@@ -326,6 +340,26 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '600',
     color: Colors.onPrimary,
+  },
+  guestButton: {
+    minHeight: 50,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    borderRadius: Radius.lg,
+    borderWidth: 1.5,
+    borderColor: Colors.primary,
+    backgroundColor: Colors.surface,
+    paddingHorizontal: Spacing.md,
+    marginTop: Spacing.md,
+  },
+  guestButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.primary,
+    textAlign: 'center',
+    flexShrink: 1,
   },
   footer: {
     alignItems: 'center',
