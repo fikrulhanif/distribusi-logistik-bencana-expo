@@ -18,11 +18,20 @@ import { api } from '@/api/client';
 import { getApiErrorMessage } from '@/api/errors';
 import { BrandHeader } from '@/components/BrandHeader';
 import { BackLink } from '@/components/ui/BackLink';
+import { Badge } from '@/components/ui/Badge';
 import { FilterChips, type FilterChipOption } from '@/components/ui/FilterChips';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { Colors, MonoFont, Radius, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
+import { fetchAdminLaporanBencanaList } from '@/services/laporanBencanaService';
 import type { PoskoPetaItem } from '@/types/admin';
+import {
+  getJenisBencanaLabel,
+  getStatusLaporanMeta,
+  getTingkatUrgensiColor,
+  getTingkatUrgensiLabel,
+  type LaporanBencanaAdminItemOut,
+} from '@/types/laporanBencana';
 import type { PengirimanPosko } from '@/types/posko';
 import { formatQuantity, formatScore } from '@/utils/format';
 import { getUrgencyColor } from '@/utils/posko';
@@ -106,15 +115,18 @@ function getUrgencyBadgePalette(status: string | null | undefined) {
 interface PetaPoskoScreenProps {
   showBackLink?: boolean;
   fallbackHref?: Href;
+  enableLaporanLayer?: boolean;
 }
 
 export function PetaPoskoScreen({
   showBackLink = false,
   fallbackHref = '/beranda' as Href,
+  enableLaporanLayer = false,
 }: PetaPoskoScreenProps) {
   const { user } = useAuth();
   const router = useRouter();
   const isRelawan = user?.role === 'relawan';
+  const canShowLaporanLayer = enableLaporanLayer && !isRelawan;
 
   const mapRef = useRef<MapView | null>(null);
   const mapReadyRef = useRef(false);
@@ -131,6 +143,10 @@ export function PetaPoskoScreen({
 
   const [poskoList, setPoskoList] = useState<PoskoPetaItem[]>([]);
   const [pengirimanList, setPengirimanList] = useState<PengirimanPosko[]>([]);
+  const [laporanList, setLaporanList] = useState<LaporanBencanaAdminItemOut[]>([]);
+  const [showLaporanLayer, setShowLaporanLayer] = useState(true);
+  const [selectedLaporanId, setSelectedLaporanId] = useState<number | null>(null);
+  const [laporanNotice, setLaporanNotice] = useState<string | null>(null);
   const [selectedPoskoId, setSelectedPoskoId] = useState<number | null>(null);
   const [selectedStopPoskoId, setSelectedStopPoskoId] = useState<number | null>(null);
   const [urgencyFilter, setUrgencyFilter] = useState<UrgencyFilter>('all');
@@ -283,10 +299,23 @@ export function PetaPoskoScreen({
     ];
   }, [showTaskMode, origin, optimizedRoute.stops]);
 
+  const showLaporanLayerRef = useRef(true);
+
+  useEffect(() => {
+    showLaporanLayerRef.current = showLaporanLayer;
+  }, [showLaporanLayer]);
+
   const filteredPosko = useMemo(() => {
     if (urgencyFilter === 'all') return poskoList;
     return poskoList.filter((item) => item.status_urgensi === urgencyFilter);
   }, [poskoList, urgencyFilter]);
+
+  const selectedLaporan = useMemo(() => {
+    if (!canShowLaporanLayer || !showLaporanLayer || selectedLaporanId === null) {
+      return null;
+    }
+    return laporanList.find((item) => item.id === selectedLaporanId) ?? null;
+  }, [canShowLaporanLayer, showLaporanLayer, selectedLaporanId, laporanList]);
 
   const selectedPosko = useMemo(() => {
     if (filteredPosko.length === 0) return null;
@@ -328,10 +357,18 @@ export function PetaPoskoScreen({
   }, []);
 
   const fitMapToPoskoList = useCallback(
-    (items: PoskoPetaItem[], originCoord: GeoCoordinate) => {
+    (
+      items: PoskoPetaItem[],
+      originCoord: GeoCoordinate,
+      extraLaporan: LaporanBencanaAdminItemOut[] = []
+    ) => {
       fitMapToCoordinates([
         originCoord,
         ...items.map((item) => ({ latitude: item.lat, longitude: item.lng })),
+        ...extraLaporan.map((item) => ({
+          latitude: item.lat,
+          longitude: item.lng,
+        })),
       ]);
     },
     [fitMapToCoordinates]
@@ -355,29 +392,57 @@ export function PetaPoskoScreen({
         const resolved = await resolveCurrentOrigin();
         if (requestSeqRef.current !== requestId) return;
 
-        const [poskoResponse, pengirimanResponse] = await Promise.all([
-          api.get<PoskoPetaItem[]>('/posko/peta', {
-            params: {
-              lat: resolved.coordinate.latitude,
-              lng: resolved.coordinate.longitude,
-            },
-          }),
-          isRelawan
-            ? api.get<PengirimanPosko[]>('/pengiriman', {
-                params: { status: 'dalam_perjalanan' },
-              })
-            : Promise.resolve({ data: [] as PengirimanPosko[] }),
-        ]);
+        const [poskoResponse, pengirimanResponse, laporanResponse] =
+          await Promise.all([
+            api.get<PoskoPetaItem[]>('/posko/peta', {
+              params: {
+                lat: resolved.coordinate.latitude,
+                lng: resolved.coordinate.longitude,
+              },
+            }),
+            isRelawan
+              ? api.get<PengirimanPosko[]>('/pengiriman', {
+                  params: { status: 'dalam_perjalanan' },
+                })
+              : Promise.resolve({ data: [] as PengirimanPosko[] }),
+            canShowLaporanLayer
+              ? fetchAdminLaporanBencanaList().catch(() => null)
+              : Promise.resolve(null),
+          ]);
         if (requestSeqRef.current !== requestId) return;
 
         const poskoData = poskoResponse.data;
         const pengirimanData = pengirimanResponse.data;
+        const activeLaporanData =
+          canShowLaporanLayer && laporanResponse !== null
+            ? laporanResponse.items.filter(
+                (item) =>
+                  (item.status === 'menunggu' || item.status === 'diproses') &&
+                  Number.isFinite(item.lat) &&
+                  Number.isFinite(item.lng)
+              )
+            : null;
 
         setOrigin(resolved.coordinate);
         setOriginSource(resolved.source);
         setLocationNotice(resolved.notice);
         setPoskoList(poskoData);
         setPengirimanList(pengirimanData);
+        if (canShowLaporanLayer) {
+          if (activeLaporanData !== null) {
+            setLaporanList(activeLaporanData);
+            setLaporanNotice(null);
+            setSelectedLaporanId((prev) =>
+              prev !== null && activeLaporanData.some((item) => item.id === prev)
+                ? prev
+                : null
+            );
+          } else {
+            setLaporanNotice(
+              'Layer laporan bencana aktif sementara gagal dimuat.'
+            );
+          }
+        }
         setSelectedPoskoId((prev) => {
           if (prev !== null && poskoData.some((item) => item.id === prev)) return prev;
           return poskoData[0]?.id ?? null;
@@ -448,7 +513,13 @@ export function PetaPoskoScreen({
                 activeFilter === 'all'
                   ? poskoData
                   : poskoData.filter((item) => item.status_urgensi === activeFilter);
-              fitMapToPoskoList(itemsToFit, resolved.coordinate);
+              fitMapToPoskoList(
+                itemsToFit,
+                resolved.coordinate,
+                canShowLaporanLayer && showLaporanLayerRef.current
+                  ? (activeLaporanData ?? [])
+                  : []
+              );
             }
           }, 250);
         }
@@ -463,7 +534,13 @@ export function PetaPoskoScreen({
         }
       }
     },
-    [fitMapToCoordinates, fitMapToPoskoList, isRelawan, pulseTracksViewChanges]
+    [
+      canShowLaporanLayer,
+      fitMapToCoordinates,
+      fitMapToPoskoList,
+      isRelawan,
+      pulseTracksViewChanges,
+    ]
   );
 
   useFocusEffect(
@@ -530,10 +607,29 @@ export function PetaPoskoScreen({
       }
       return;
     }
-    fitMapToPoskoList(filteredPosko, origin);
+    fitMapToPoskoList(
+      filteredPosko,
+      origin,
+      canShowLaporanLayer && showLaporanLayer ? laporanList : []
+    );
+  };
+
+  const handleToggleLaporanLayer = () => {
+    const nextVisible = !showLaporanLayer;
+    setShowLaporanLayer(nextVisible);
+    if (!nextVisible) {
+      setSelectedLaporanId(null);
+    }
+    pulseTracksViewChanges();
+    fitMapToPoskoList(
+      filteredPosko,
+      origin,
+      canShowLaporanLayer && nextVisible ? laporanList : []
+    );
   };
 
   const handleSelectPosko = (posko: PoskoPetaItem) => {
+    setSelectedLaporanId(null);
     setSelectedPoskoId(posko.id);
     pulseTracksViewChanges();
     if (Number.isFinite(posko.lat) && Number.isFinite(posko.lng)) {
@@ -650,8 +746,60 @@ export function PetaPoskoScreen({
             <LegendItem color={Colors.statusMendesak} label="Mendesak" />
             <LegendItem color={Colors.statusSiaga} label="Siaga" />
             <LegendItem color={Colors.statusAman} label="Aman" />
+            {canShowLaporanLayer ? (
+              <View style={styles.legendItem}>
+                <View style={styles.legendLaporanMarker}>
+                  <Ionicons name="warning" size={10} color={Colors.onPrimary} />
+                </View>
+                <Text style={styles.legendLabel}>Laporan Bencana</Text>
+              </View>
+            ) : null}
           </View>
         </View>
+
+        {canShowLaporanLayer && !loading && !error ? (
+          <View style={styles.layerToggleRow}>
+            <Pressable
+              accessibilityRole="switch"
+              accessibilityState={{ checked: showLaporanLayer }}
+              accessibilityLabel={`Tampilkan layer laporan bencana aktif, ${laporanList.length} laporan`}
+              onPress={handleToggleLaporanLayer}
+              style={({ pressed }) => [
+                styles.layerToggleButton,
+                showLaporanLayer && styles.layerToggleButtonActive,
+                pressed && styles.pressed,
+              ]}>
+              <Ionicons
+                name={showLaporanLayer ? 'warning' : 'warning-outline'}
+                size={18}
+                color={
+                  showLaporanLayer ? Colors.onPrimary : Colors.primary
+                }
+              />
+              <Text
+                style={[
+                  styles.layerToggleText,
+                  showLaporanLayer && styles.layerToggleTextActive,
+                ]}>
+                Laporan Bencana Aktif ({laporanList.length})
+              </Text>
+              <Ionicons
+                name={showLaporanLayer ? 'eye-outline' : 'eye-off-outline'}
+                size={18}
+                color={
+                  showLaporanLayer ? Colors.onPrimary : Colors.textSecondary
+                }
+              />
+            </Pressable>
+          </View>
+        ) : null}
+
+        {canShowLaporanLayer && laporanNotice && !loading && !error ? (
+          <View style={styles.infoBanner}>
+            <Ionicons name="warning-outline" size={18} color={Colors.statusSiaga} />
+            <Text style={styles.noticeText}>{laporanNotice}</Text>
+          </View>
+        ) : null}
 
         {isRelawan && !loading && !error ? (
           <FilterChips
@@ -801,6 +949,7 @@ export function PetaPoskoScreen({
                   : null}
 
                 {!showTaskMode &&
+                !selectedLaporan &&
                 selectedPosko &&
                 Number.isFinite(selectedPosko.lat) &&
                 Number.isFinite(selectedPosko.lng) ? (
@@ -829,6 +978,7 @@ export function PetaPoskoScreen({
                           title={posko.nama_posko}
                           description={`Skor ${formatScore(posko.skor_prioritas)} • ${getShortUrgencyLabel(posko.status_urgensi)} • ${formatDistanceKm(posko.jarak_km)}`}
                           onPress={() => {
+                            setSelectedLaporanId(null);
                             setSelectedPoskoId(posko.id);
                             pulseTracksViewChanges();
                           }}
@@ -848,6 +998,46 @@ export function PetaPoskoScreen({
                                 isSelected && styles.markerDotSelected,
                                 { backgroundColor: markerColor },
                               ]}
+                            />
+                          </View>
+                        </Marker>
+                      );
+                    })
+                  : null}
+
+                {!showTaskMode && canShowLaporanLayer && showLaporanLayer
+                  ? laporanList.map((laporan) => {
+                      const isSelected = selectedLaporanId === laporan.id;
+                      const pinColor = getTingkatUrgensiColor(
+                        laporan.tingkat_urgensi
+                      );
+                      return (
+                        <Marker
+                          key={`laporan-${laporan.id}-${laporan.status}-${isSelected ? 'sel' : 'def'}`}
+                          coordinate={{
+                            latitude: laporan.lat,
+                            longitude: laporan.lng,
+                          }}
+                          title={`${laporan.kode_laporan ?? `Laporan #${laporan.id}`} • ${getJenisBencanaLabel(laporan.jenis_bencana)}`}
+                          description={`${getTingkatUrgensiLabel(laporan.tingkat_urgensi)} • ${getStatusLaporanMeta(laporan.status).shortLabel} • ${formatQuantity(laporan.estimasi_terdampak, 0)} jiwa`}
+                          onPress={() => {
+                            setSelectedLaporanId(laporan.id);
+                            pulseTracksViewChanges();
+                          }}
+                          anchor={{ x: 0.5, y: 0.5 }}
+                          zIndex={isSelected ? 30 : 15}
+                          tracksViewChanges={tracksViewChanges}>
+                          <View
+                            collapsable={false}
+                            style={[
+                              styles.laporanMarker,
+                              { backgroundColor: pinColor },
+                              isSelected && styles.laporanMarkerSelected,
+                            ]}>
+                            <Ionicons
+                              name="warning"
+                              size={isSelected ? 16 : 14}
+                              color={Colors.onPrimary}
                             />
                           </View>
                         </Marker>
@@ -1109,7 +1299,63 @@ export function PetaPoskoScreen({
               )
             ) : (
               <>
-                {selectedPosko && selectedPalette ? (
+                {selectedLaporan ? (
+                  <View style={[styles.detailCard, styles.laporanDetailCard]}>
+                    <View style={styles.detailHeader}>
+                      <View style={styles.summaryTitleBlock}>
+                        <Text style={styles.laporanKodeText}>
+                          {selectedLaporan.kode_laporan ??
+                            `#${selectedLaporan.id}`}
+                        </Text>
+                        <Text style={styles.detailTitle}>
+                          {getJenisBencanaLabel(selectedLaporan.jenis_bencana)}
+                        </Text>
+                      </View>
+                      <Badge
+                        label={
+                          getStatusLaporanMeta(selectedLaporan.status).shortLabel
+                        }
+                        tone={getStatusLaporanMeta(selectedLaporan.status).tone}
+                      />
+                    </View>
+
+                    <Text style={styles.detailMeta}>
+                      {selectedLaporan.alamat}
+                    </Text>
+
+                    <View style={styles.distanceRow}>
+                      <Text style={styles.distanceLabel}>
+                        Urgensi {getTingkatUrgensiLabel(selectedLaporan.tingkat_urgensi)}
+                      </Text>
+                      <Text style={styles.distanceValue}>
+                        {formatQuantity(selectedLaporan.estimasi_terdampak, 0)}{' '}
+                        jiwa terdampak
+                      </Text>
+                    </View>
+
+                    <View style={styles.divider} />
+
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Tinjau laporan ${selectedLaporan.kode_laporan ?? selectedLaporan.id}`}
+                      onPress={() =>
+                        router.push(
+                          `/laporan-bencana/${selectedLaporan.id}` as Href
+                        )
+                      }
+                      style={({ pressed }) => [
+                        styles.routeButton,
+                        pressed && styles.pressed,
+                      ]}>
+                      <Ionicons
+                        name="document-text-outline"
+                        size={20}
+                        color={Colors.onPrimary}
+                      />
+                      <Text style={styles.routeButtonText}>Tinjau Laporan</Text>
+                    </Pressable>
+                  </View>
+                ) : selectedPosko && selectedPalette ? (
                   <View style={styles.detailCard}>
                     <View style={styles.detailHeader}>
                       <Text style={styles.detailTitle}>{selectedPosko.nama_posko}</Text>
@@ -1183,7 +1429,13 @@ export function PetaPoskoScreen({
                         setSelectedPoskoId(nextList[0].id);
                       }
                       pulseTracksViewChanges();
-                      fitMapToPoskoList(nextList, origin);
+                      fitMapToPoskoList(
+                        nextList,
+                        origin,
+                        canShowLaporanLayer && showLaporanLayer
+                          ? laporanList
+                          : []
+                      );
                     }}
                   />
 
@@ -1304,6 +1556,68 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     color: Colors.textSecondary,
+  },
+  legendLaporanMarker: {
+    width: 16,
+    height: 16,
+    borderRadius: Radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.statusSiaga,
+  },
+  layerToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  layerToggleButton: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    borderRadius: Radius.full,
+    borderWidth: 1.5,
+    borderColor: Colors.primary,
+    backgroundColor: Colors.surface,
+  },
+  layerToggleButtonActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  layerToggleText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.primary,
+    fontVariant: ['tabular-nums'],
+  },
+  layerToggleTextActive: {
+    color: Colors.onPrimary,
+  },
+  laporanMarker: {
+    width: 28,
+    height: 28,
+    borderRadius: Radius.md,
+    borderWidth: 2,
+    borderColor: Colors.onPrimary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  laporanMarkerSelected: {
+    width: 34,
+    height: 34,
+    borderRadius: Radius.md,
+    borderWidth: 3,
+  },
+  laporanDetailCard: {
+    borderWidth: 1.5,
+    borderColor: Colors.statusSiaga,
+  },
+  laporanKodeText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.primary,
+    fontFamily: MonoFont,
+    fontVariant: ['tabular-nums'],
   },
   noticeBox: {
     flexDirection: 'row',

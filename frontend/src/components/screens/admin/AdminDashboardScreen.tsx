@@ -17,6 +17,7 @@ import { Badge, type BadgeTone } from '@/components/ui/Badge';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
 import { Colors, Radius, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
+import { fetchAdminLaporanBencanaList } from '@/services/laporanBencanaService';
 import type {
   PengirimanRingkas,
   PoskoPetaItem,
@@ -53,6 +54,7 @@ export function AdminDashboardScreen() {
   const [stok, setStok] = useState<StokRealtimeResponse | null>(null);
   const [poskoList, setPoskoList] = useState<PoskoPetaItem[]>([]);
   const [pengirimanList, setPengirimanList] = useState<PengirimanRingkas[]>([]);
+  const [jumlahLaporanMenunggu, setJumlahLaporanMenunggu] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -60,16 +62,20 @@ export function AdminDashboardScreen() {
   const loadData = useCallback(async (showLoader: boolean) => {
     if (showLoader) setLoading(true);
     try {
-      const [stokRes, poskoRes, pengirimanRes] = await Promise.all([
+      const [stokRes, poskoRes, pengirimanRes, laporanRes] = await Promise.all([
         api.get<StokRealtimeResponse>('/laporan/stok-realtime'),
         api.get<PoskoPetaItem[]>('/posko/peta', { params: PADANG }),
         api.get<PengirimanRingkas[]>('/pengiriman', {
           params: { status: 'dalam_perjalanan' },
         }),
+        fetchAdminLaporanBencanaList({ status: 'menunggu' }).catch(() => null),
       ]);
       setStok(stokRes.data);
       setPoskoList(poskoRes.data);
       setPengirimanList(pengirimanRes.data);
+      if (laporanRes !== null) {
+        setJumlahLaporanMenunggu(laporanRes.jumlah_menunggu);
+      }
       setError(null);
       hasLoadedRef.current = true;
     } catch (err) {
@@ -126,6 +132,58 @@ export function AdminDashboardScreen() {
             {formatTodayLabel()} · Distribusi logistik aktif
           </Text>
         </View>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Laporan Bencana Masuk, ${jumlahLaporanMenunggu} menunggu verifikasi`}
+          onPress={() => router.push('/laporan-bencana' as Href)}
+          style={({ pressed }) => [
+            styles.laporanBanner,
+            jumlahLaporanMenunggu > 0 && styles.laporanBannerAlert,
+            pressed && styles.pressed,
+          ]}>
+          <View
+            style={[
+              styles.laporanIconBox,
+              jumlahLaporanMenunggu > 0 && styles.laporanIconBoxAlert,
+            ]}>
+            <Ionicons
+              name={jumlahLaporanMenunggu > 0 ? 'warning' : 'megaphone-outline'}
+              size={22}
+              color={
+                jumlahLaporanMenunggu > 0
+                  ? Colors.statusMendesak
+                  : Colors.primary
+              }
+            />
+          </View>
+          <View style={styles.laporanTextBlock}>
+            <View style={styles.laporanTitleRow}>
+              <Text style={styles.laporanTitle}>Laporan Bencana Masuk</Text>
+              {jumlahLaporanMenunggu > 0 ? (
+                <View style={styles.laporanCountBadge}>
+                  <Text style={styles.laporanCountText}>
+                    {jumlahLaporanMenunggu} Menunggu
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+            <Text
+              style={[
+                styles.laporanSubtitle,
+                jumlahLaporanMenunggu > 0 && styles.laporanSubtitleAlert,
+              ]}>
+              {jumlahLaporanMenunggu > 0
+                ? 'Tinjau laporan warga dan tautkan ke posko penanganan.'
+                : 'Belum ada laporan warga yang menunggu verifikasi.'}
+            </Text>
+          </View>
+          <Ionicons
+            name="chevron-forward"
+            size={20}
+            color={Colors.textSecondary}
+          />
+        </Pressable>
 
         <View style={styles.actionRow}>
           <Pressable
@@ -371,6 +429,68 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 18,
     color: Colors.textSecondary,
+  },
+  laporanBanner: {
+    minHeight: 68,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    padding: Spacing.md,
+    borderRadius: Radius.xl,
+    borderWidth: 1,
+    borderColor: Colors.outlineVariant,
+    backgroundColor: Colors.surface,
+  },
+  laporanBannerAlert: {
+    borderColor: Colors.statusMendesak,
+    backgroundColor: Colors.dangerContainer,
+  },
+  laporanIconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: Radius.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.primaryContainer,
+    flexShrink: 0,
+  },
+  laporanIconBoxAlert: {
+    backgroundColor: Colors.surface,
+  },
+  laporanTextBlock: {
+    flex: 1,
+    gap: 2,
+  },
+  laporanTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: Spacing.xs,
+  },
+  laporanTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: Colors.text,
+  },
+  laporanCountBadge: {
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: 2,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.statusMendesak,
+  },
+  laporanCountText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: Colors.onPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  laporanSubtitle: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: Colors.textSecondary,
+  },
+  laporanSubtitleAlert: {
+    color: Colors.onDangerContainer,
   },
   actionRow: {
     flexDirection: 'row',

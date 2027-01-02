@@ -25,6 +25,7 @@ export default function AdminLayout() {
         'master-donatur',
         'master-posko',
         'master-user',
+        'laporan-bencana',
       ]}
     />
   );
