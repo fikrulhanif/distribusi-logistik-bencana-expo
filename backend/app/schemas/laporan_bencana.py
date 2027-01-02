@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Literal
 
 from pydantic import (
@@ -22,6 +22,9 @@ JenisBencana = Literal[
 TingkatUrgensi = Literal["kritis", "tinggi", "sedang", "rendah"]
 StatusLaporanBencana = Literal["menunggu", "diproses", "selesai", "ditolak"]
 AksiTindakLanjut = Literal["tolak", "tautkan_posko", "buat_posko", "selesai"]
+
+
+_COORD_QUANT = Decimal("0.0000001")
 
 
 def _strip_required(value: str, field_name: str) -> str:
@@ -73,7 +76,16 @@ class LaporanBencanaCreateIn(BaseModel):
     @field_validator("no_hp_pelapor")
     @classmethod
     def validate_no_hp_pelapor(cls, value: str) -> str:
-        return _strip_required(value, "no_hp_pelapor")
+        cleaned = _strip_required(value, "no_hp_pelapor")
+        digits = sum(ch.isdigit() for ch in cleaned)
+        if digits < 8:
+            raise ValueError("no_hp_pelapor minimal 8 digit angka")
+        return cleaned
+
+    @field_validator("lat", "lng", mode="after")
+    @classmethod
+    def quantize_coord(cls, value: Decimal) -> Decimal:
+        return value.quantize(_COORD_QUANT, rounding=ROUND_HALF_UP)
 
 
 class LaporanBencanaCreateOut(BaseModel):
@@ -98,6 +110,7 @@ class TimelineItemOut(BaseModel):
 class PenangananPublikOut(BaseModel):
     nama_posko: str
     kecamatan: str | None = None
+    alamat_posko: str | None = None
     total_pengiriman_aktif: int
     total_pengiriman_tiba: int
     timeline: list[TimelineItemOut] = Field(default_factory=list)
@@ -206,6 +219,11 @@ class BuatPoskoPayload(BaseModel):
     @classmethod
     def validate_optional_strings(cls, value: str | None) -> str | None:
         return _strip_optional(value)
+
+    @field_validator("lat", "lng", mode="after")
+    @classmethod
+    def quantize_coord(cls, value: Decimal) -> Decimal:
+        return value.quantize(_COORD_QUANT, rounding=ROUND_HALF_UP)
 
 
 class TindakLanjutLaporanIn(BaseModel):

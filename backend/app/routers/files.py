@@ -59,11 +59,11 @@ def get_file(
     payload = decode_file_access_token(token, filename)
 
     if payload.get("sub") == PUBLIC_FILE_SUBJECT:
-        public_report_id = db.execute(
-            select(LaporanBencana.id).where(
-                LaporanBencana.foto_kejadian == filename
-            )
-        ).scalar_one_or_none()
+        public_report_id = db.scalar(
+            select(LaporanBencana.id)
+            .where(LaporanBencana.foto_kejadian == filename)
+            .limit(1)
+        )
         if public_report_id is None:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
